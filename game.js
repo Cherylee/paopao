@@ -1,6 +1,6 @@
 /**
  * 入口状态机：闯关模式。
- * play(闯关) / relax(解压关) / endless(无尽) / stages / skins + modal(通关/失败/解压结束/解锁无尽)。
+ * home(打开首页) / play(闯关) / relax(解压关) / endless(无尽) / stages / skins + modal(通关/失败/解压结束/解锁无尽)。
  * 等级=通关数；通关解锁皮肤(解压/无尽装备)；每5关解压；通关12关解锁无尽。
  */
 var config = require('./src/config.js');
@@ -9,7 +9,8 @@ var parkLogic = require('./src/park.js');
 var render = require('./src/render.js');
 var platform = require('./src/platform.js');
 
-var screen = 'play';     // play|relax|endless|stages|skins
+var screen = 'home';     // home|play|relax|endless|stages|skins
+var wallFromHome = false;
 var mode = 'play';       // play|relax|endless（覆盖页不改）
 var stageState = null;   // 当前关 {stage,rule,game,startedAt,status}
 var endlessGame = null;  // 无尽模式泡泡场
@@ -117,10 +118,20 @@ function currentGame() {
   return stageState ? stageState.game : null;
 }
 
+function startHome() {
+  stageState = null;
+  park = null;
+  wallFromHome = false;
+  particles = []; ripples = []; flashes = []; combos = [];
+  quote = null; modal = null; rewardFx = null; pendingModal = null;
+  screen = 'home'; mode = 'play';
+}
+
 function startStage(cleared) {
   stageState = logic.createStage(config, cleared, playField(), Math.random, Date.now(), false);
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null; park = null; rewardFx = null; pendingModal = null;
+  wallFromHome = false;
   lastQuoteAt = Date.now();
   screen = 'play'; mode = 'play';
 }
@@ -134,6 +145,7 @@ function startRelax() {
 }
 
 function startPark(kind) {
+  wallFromHome = false;
   var field = playField();
   if (kind === 'burst') park = parkLogic.createBurst(field, Date.now(), config);
   else if (kind === 'pop') park = parkLogic.createPop(field, Date.now(), config);
@@ -150,6 +162,23 @@ function startWall() {
   if (park) park.needAdLayout = canOfferStickerAd();
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null;
+}
+
+function leaveWall() {
+  saveWall();
+  park = null;
+  if (wallFromHome) startHome();
+  else startStage(record.cleared);
+}
+
+function claimToday() {
+  var n = logic.claimDaily(record, config, Date.now());
+  if (!n) {
+    skinTip = { text: '今天已经领过了', born: Date.now(), duration: 1400 };
+    return;
+  }
+  platform.setStorage(config.storage.record, record);
+  skinTip = { text: '贴纸 +' + n + '，可以去拼形状', born: Date.now(), duration: 1600 };
 }
 
 function refreshWall(viewAlbum, albumPage) {
@@ -374,7 +403,7 @@ function handleModalAction(action) {
     startStage(record.cleared);
   } else if (action === 'relax') startRelax();
   else if (action === 'park') startPark(logic.parkKind(record.cleared) || 'blow');
-  else if (action === 'wall') startWall();
+  else if (action === 'wall') { wallFromHome = false; startWall(); }
   else if (action === 'endless') startEndless();
   else if (action === 'retry') startStage(record.cleared);
   else if (action === 'stages') { screen = 'stages'; }
@@ -389,7 +418,9 @@ function buildStageHud(now) {
     mode: 'stage', level: stageState.stage.level, stageName: stageState.stage.name,
     brief: stageState.stage.brief || '',
     target: h.target, progress: h.progress, ratio: h.ratio,
-    timeLeft: logic.timeLeft(stageState, now)
+    timeLeft: logic.timeLeft(stageState, now),
+    dailyLabel: logic.canClaimDaily(record, now) ? '领取' : '今日',
+    dailyReady: logic.canClaimDaily(record, now)
   };
 }
 
@@ -461,6 +492,18 @@ function draw(now) {
   render.drawBackground(ctx, sys.width, sys.height, theme, now);
   buttons = [];
 
+  if (screen === 'home') {
+    var home = render.drawHome(
+      ctx, sys.width, sys.height, theme,
+      logic.homeStatus(record, config, now),
+      sys.safeTop, sys.safeBottom, sys.menuButton
+    );
+    (home.buttons || []).forEach(function (b) { buttons.push(b); });
+    render.drawSkinTip(ctx, sys.width, sys.height, theme, skinTip, now);
+    ctx.restore();
+    return;
+  }
+
   if (mode === 'park' && park) {
     if (park.kind === 'burst') render.drawBurstPark(ctx, park, theme, now, colorOf);
     else if (park.kind === 'pop') render.drawPopPark(ctx, park, theme, now, colorOf);
@@ -520,6 +563,7 @@ function draw(now) {
   buttons.push({ rect: hud.levelButton, action: 'stages' });
   if (hud.skinButton) buttons.push({ rect: hud.skinButton, action: 'skins' });
   if (hud.backButton) buttons.push({ rect: hud.backButton, action: 'wall-done' });
+  if (hud.dailyButton) buttons.push({ rect: hud.dailyButton, action: 'home' });
 
   render.drawQuote(ctx, sys.width, sys.height, theme, quote, now);
   if (screen !== 'stages' && screen !== 'skins' && !modal) {
@@ -708,6 +752,18 @@ function onTap(x, y) {
     return;
   }
 
+  if (screen === 'home') {
+    for (var h = 0; h < buttons.length; h++) {
+      if (!hit(buttons[h].rect, x, y)) continue;
+      var homeAct = buttons[h].action;
+      if (homeAct === 'home-claim') { claimToday(); return; }
+      if (homeAct === 'home-wall') { wallFromHome = true; startWall(); return; }
+      if (homeAct === 'home-play') { startStage(record.cleared); return; }
+      return;
+    }
+    return;
+  }
+
   // 覆盖页
   if (screen === 'stages' || screen === 'skins') {
     for (var k = 0; k < buttons.length; k++) {
@@ -715,8 +771,8 @@ function onTap(x, y) {
         var a = buttons[k].action;
         if (a === 'back') { screen = mode; return; }
         if (a === 'endless') { startEndless(); return; }
-        if (a === 'wall') { saveWall(); startWall(); return; }
-        if (a === 'wall-done') { saveWall(); park = null; startStage(record.cleared); return; }
+        if (a === 'wall') { wallFromHome = false; saveWall(); startWall(); return; }
+        if (a === 'wall-done') { leaveWall(); return; }
         if (a === 'skin') {
           var idx = buttons[k].index;
           var skin = config.themes[idx];
@@ -742,7 +798,8 @@ function onTap(x, y) {
       var act = buttons[b].action;
       if (act === 'stages') { screen = 'stages'; return; }
       if (act === 'skins') { screen = 'skins'; return; }
-      if (act === 'wall-done') { saveWall(); park = null; startStage(record.cleared); return; }
+      if (act === 'home') { startHome(); return; }
+      if (act === 'wall-done') { leaveWall(); return; }
       if (act === 'wall-ad') { watchStickerAd(); return; }
       if (act === 'wall-color') {
         park.paintColor = buttons[b].colorId;
@@ -934,7 +991,7 @@ platform.onShareTimeline(sharePayload);
 if (platform.isWx) wx.onWindowResize(resize);
 else window.addEventListener('resize', resize);
 
-startStage(record.cleared);
+startHome();
 requestAnimationFrame(loop);
 
 module.exports = {
@@ -957,6 +1014,7 @@ module.exports = {
   getAudioStats: function () { return require('./src/audio.js').getStats(); },
   tap: onTap,
   resetGame: resetGame,
+  startHome: startHome,
   startStage: startStage,
   startRelax: startRelax,
   startPark: startPark,

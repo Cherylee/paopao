@@ -132,6 +132,8 @@ test('normalizeRecord：兼容旧存档，保留皮肤', function () {
   assert.strictEqual(r.cleared, 0, '旧 total 不迁移为通关数');
   assert.strictEqual(r.skin, 2, '保留已选皮肤');
   assert.strictEqual(r.relaxPopped, 0);
+  assert.strictEqual(r.dailyDate, '', '旧存档没有领取日期');
+  assert.ok(logic.canClaimDaily(r, Date.now()), '旧存档当天仍可领贴纸');
 });
 
 // —— 闯关：规则引擎 ——
@@ -332,6 +334,47 @@ test('switchTarget：当前颜色凑满后才换下一种', function () {
   ss.rule.onPop({ colorId: 'red', count: need }, 1200);
   assert.ok(ss.rule.hud().target.indexOf('天空蓝') >= 0, '红色够了换蓝色');
   assert.strictEqual(ss.rule.mainColor, 'blue', '换色后主色跟着变');
+});
+
+test('每日贴纸：同一天只能领一次，隔天可再领', function () {
+  var rec = logic.createRecord();
+  var day1 = new Date(2026, 11, 25, 10, 0, 0).getTime();
+  var day2 = new Date(2026, 11, 26, 9, 0, 0).getTime();
+  var day4 = new Date(2026, 11, 28, 9, 0, 0).getTime();
+  assert.ok(logic.canClaimDaily(rec, day1), '新存档当天可领');
+  assert.strictEqual(logic.claimDaily(rec, config, day1), 3);
+  assert.strictEqual(rec.stickers, 3);
+  assert.strictEqual(rec.dailyStreak, 1);
+  assert.strictEqual(logic.claimDaily(rec, config, day1), 0, '同一天不能再领');
+  assert.strictEqual(rec.stickers, 3);
+  assert.ok(logic.canClaimDaily(rec, day2), '第二天可再领');
+  assert.strictEqual(logic.claimDaily(rec, config, day2), 3);
+  assert.strictEqual(rec.dailyStreak, 2, '连续领取天数累加');
+  assert.strictEqual(logic.claimDaily(rec, config, day4), 3);
+  assert.strictEqual(rec.dailyStreak, 1, '中间断了就重新算');
+});
+
+test('homeStatus：展示未完成形状和下一关', function () {
+  var now = new Date(2026, 11, 26, 12, 0, 0).getTime();
+  var fresh = logic.homeStatus(logic.createRecord(), config, now);
+  assert.ok(fresh.canClaim);
+  assert.strictEqual(fresh.playLabel, '开始闯关');
+  assert.ok(fresh.wallLine.indexOf('还没有形状') >= 0);
+  var rec = logic.normalizeRecord({
+    cleared: 3,
+    stickers: 2,
+    wall: [{ x: 40, y: 80, r: 8, colorId: 'red', col: 1, row: 1 }],
+    walls: [[{ x: 40, y: 80, r: 8, colorId: 'blue', col: 2, row: 2 }]],
+    dailyDate: logic.dayKey(now),
+    dailyStreak: 2
+  });
+  var home = logic.homeStatus(rec, config, now);
+  assert.ok(!home.canClaim);
+  assert.ok(home.wallLine.indexOf('形状还没拼完') >= 0);
+  assert.ok(home.stickerLine.indexOf('2 张贴纸') >= 0);
+  assert.strictEqual(home.level, 4);
+  assert.strictEqual(home.playLabel, '继续第 4 关');
+  assert.ok(home.dailyLine.indexOf('连续 2 天') >= 0);
 });
 
 test('normalizeRecord：保留贴纸和贴纸墙', function () {

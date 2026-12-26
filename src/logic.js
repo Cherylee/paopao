@@ -420,7 +420,84 @@ function chainScore(count, config) {
 
 /** 新建成绩记录：通关数决定等级，skin 是玩家选择的皮肤索引（解压/无尽用） */
 function createRecord() {
-  return { cleared: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue' };
+  return {
+    cleared: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue',
+    dailyDate: '', dailyStreak: 0
+  };
+}
+
+/** 本地日期，格式 YYYY-MM-DD，用来判断今天有没有领过贴纸 */
+function dayKey(now) {
+  var d = new Date(now == null ? Date.now() : now);
+  if (isNaN(d.getTime())) d = new Date();
+  var m = d.getMonth() + 1;
+  var day = d.getDate();
+  return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;
+}
+
+function shiftDayKey(now, delta) {
+  var d = new Date(now == null ? Date.now() : now);
+  if (isNaN(d.getTime())) d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() + delta);
+  return dayKey(d.getTime());
+}
+
+function dailyReward(config) {
+  return Math.max(1, Math.floor(Number(config && config.daily && config.daily.stickerReward) || 3));
+}
+
+function canClaimDaily(record, now) {
+  return !record || record.dailyDate !== dayKey(now);
+}
+
+/** 领取今日贴纸。同一天只能领一次；昨天领过则连续天数 +1，隔天未领则重新从 1 算。 */
+function claimDaily(record, config, now) {
+  if (!record || !canClaimDaily(record, now)) return 0;
+  var today = dayKey(now);
+  var yesterday = shiftDayKey(now, -1);
+  record.dailyStreak = record.dailyDate === yesterday ? Math.max(1, (record.dailyStreak || 0) + 1) : 1;
+  record.dailyDate = today;
+  var n = dailyReward(config);
+  record.stickers = Math.max(0, Math.floor(Number(record.stickers) || 0)) + n;
+  return n;
+}
+
+/** 打开首页时展示：今日贴纸、未完成形状、下一关 */
+function homeStatus(record, config, now) {
+  var r = record || {};
+  var reward = dailyReward(config);
+  var canClaim = canClaimDaily(r, now);
+  var streak = Math.max(0, Math.floor(Number(r.dailyStreak) || 0));
+  var stickers = Math.max(0, Math.floor(Number(r.stickers) || 0));
+  var wallCount = Array.isArray(r.wall) ? r.wall.length : 0;
+  var albumCount = Array.isArray(r.walls) ? r.walls.length : 0;
+  var stage = stageDef(config, r.cleared || 0);
+  var wallLine = wallCount > 0
+    ? ('墙上还有 ' + wallCount + ' 张，形状还没拼完')
+    : (albumCount > 0
+      ? ('墙上是空的，收藏册里有 ' + albumCount + ' 个形状')
+      : '还没有形状，领了贴纸就能开始拼');
+  var stickerLine = stickers > 0
+    ? ('手头还有 ' + stickers + ' 张贴纸')
+    : (canClaim ? '先领今日贴纸，再去拼形状' : '闯关点开礼物泡泡，还能再收集');
+  return {
+    canClaim: canClaim,
+    reward: reward,
+    streak: streak,
+    stickers: stickers,
+    wallCount: wallCount,
+    albumCount: albumCount,
+    level: stage.level,
+    stageName: stage.name,
+    dailyLine: canClaim
+      ? ('今天可领 ' + reward + ' 张贴纸')
+      : (streak > 1 ? ('今日已领，连续 ' + streak + ' 天') : '今日贴纸已领'),
+    wallLine: wallLine,
+    stickerLine: stickerLine,
+    stageLine: (r.cleared || 0) > 0 ? ('下一关 · 第 ' + stage.level + ' 关') : '从第 1 关开始',
+    playLabel: (r.cleared || 0) > 0 ? ('继续第 ' + stage.level + ' 关') : '开始闯关'
+  };
 }
 
 function normalizeWallItems(list, max) {
@@ -472,6 +549,8 @@ function normalizeRecord(raw) {
     });
   }
   var paintColor = typeof r.paintColor === 'string' && r.paintColor ? r.paintColor : 'blue';
+  var dailyDate = typeof r.dailyDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.dailyDate) ? r.dailyDate : '';
+  var dailyStreak = Math.max(0, Math.floor(Number(r.dailyStreak) || 0));
   return {
     cleared: cleared,
     skin: skin,
@@ -479,7 +558,9 @@ function normalizeRecord(raw) {
     stickers: stickers,
     wall: wall,
     walls: walls,
-    paintColor: paintColor
+    paintColor: paintColor,
+    dailyDate: dailyDate,
+    dailyStreak: dailyStreak
   };
 }
 
@@ -1120,6 +1201,10 @@ module.exports = {
   // 闯关
   createRecord: createRecord,
   normalizeRecord: normalizeRecord,
+  dayKey: dayKey,
+  canClaimDaily: canClaimDaily,
+  claimDaily: claimDaily,
+  homeStatus: homeStatus,
   levelInfo: levelInfo,
   stageDef: stageDef,
   describeStage: describeStage,

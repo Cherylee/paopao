@@ -224,6 +224,9 @@ module.exports = {
   },
   rewardFxMs: 1400,
 
+  /** 每天打开可领一次贴纸，用来拼形状、第二天再回来 */
+  daily: { stickerReward: 3 },
+
   /** 通关第 12 关解锁无尽模式（无限戳、用皮肤、随便玩） */
   endless: { unlockAt: 12 },
 

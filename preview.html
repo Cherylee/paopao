@@ -256,6 +256,9 @@ module.exports = {
   },
   rewardFxMs: 1400,
 
+  /** 每天打开可领一次贴纸，用来拼形状、第二天再回来 */
+  daily: { stickerReward: 3 },
+
   /** 通关第 12 关解锁无尽模式（无限戳、用皮肤、随便玩） */
   endless: { unlockAt: 12 },
 
@@ -913,7 +916,84 @@ function chainScore(count, config) {
 
 /** 新建成绩记录：通关数决定等级，skin 是玩家选择的皮肤索引（解压/无尽用） */
 function createRecord() {
-  return { cleared: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue' };
+  return {
+    cleared: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue',
+    dailyDate: '', dailyStreak: 0
+  };
+}
+
+/** 本地日期，格式 YYYY-MM-DD，用来判断今天有没有领过贴纸 */
+function dayKey(now) {
+  var d = new Date(now == null ? Date.now() : now);
+  if (isNaN(d.getTime())) d = new Date();
+  var m = d.getMonth() + 1;
+  var day = d.getDate();
+  return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;
+}
+
+function shiftDayKey(now, delta) {
+  var d = new Date(now == null ? Date.now() : now);
+  if (isNaN(d.getTime())) d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() + delta);
+  return dayKey(d.getTime());
+}
+
+function dailyReward(config) {
+  return Math.max(1, Math.floor(Number(config && config.daily && config.daily.stickerReward) || 3));
+}
+
+function canClaimDaily(record, now) {
+  return !record || record.dailyDate !== dayKey(now);
+}
+
+/** 领取今日贴纸。同一天只能领一次；昨天领过则连续天数 +1，隔天未领则重新从 1 算。 */
+function claimDaily(record, config, now) {
+  if (!record || !canClaimDaily(record, now)) return 0;
+  var today = dayKey(now);
+  var yesterday = shiftDayKey(now, -1);
+  record.dailyStreak = record.dailyDate === yesterday ? Math.max(1, (record.dailyStreak || 0) + 1) : 1;
+  record.dailyDate = today;
+  var n = dailyReward(config);
+  record.stickers = Math.max(0, Math.floor(Number(record.stickers) || 0)) + n;
+  return n;
+}
+
+/** 打开首页时展示：今日贴纸、未完成形状、下一关 */
+function homeStatus(record, config, now) {
+  var r = record || {};
+  var reward = dailyReward(config);
+  var canClaim = canClaimDaily(r, now);
+  var streak = Math.max(0, Math.floor(Number(r.dailyStreak) || 0));
+  var stickers = Math.max(0, Math.floor(Number(r.stickers) || 0));
+  var wallCount = Array.isArray(r.wall) ? r.wall.length : 0;
+  var albumCount = Array.isArray(r.walls) ? r.walls.length : 0;
+  var stage = stageDef(config, r.cleared || 0);
+  var wallLine = wallCount > 0
+    ? ('墙上还有 ' + wallCount + ' 张，形状还没拼完')
+    : (albumCount > 0
+      ? ('墙上是空的，收藏册里有 ' + albumCount + ' 个形状')
+      : '还没有形状，领了贴纸就能开始拼');
+  var stickerLine = stickers > 0
+    ? ('手头还有 ' + stickers + ' 张贴纸')
+    : (canClaim ? '先领今日贴纸，再去拼形状' : '闯关点开礼物泡泡，还能再收集');
+  return {
+    canClaim: canClaim,
+    reward: reward,
+    streak: streak,
+    stickers: stickers,
+    wallCount: wallCount,
+    albumCount: albumCount,
+    level: stage.level,
+    stageName: stage.name,
+    dailyLine: canClaim
+      ? ('今天可领 ' + reward + ' 张贴纸')
+      : (streak > 1 ? ('今日已领，连续 ' + streak + ' 天') : '今日贴纸已领'),
+    wallLine: wallLine,
+    stickerLine: stickerLine,
+    stageLine: (r.cleared || 0) > 0 ? ('下一关 · 第 ' + stage.level + ' 关') : '从第 1 关开始',
+    playLabel: (r.cleared || 0) > 0 ? ('继续第 ' + stage.level + ' 关') : '开始闯关'
+  };
 }
 
 function normalizeWallItems(list, max) {
@@ -965,6 +1045,8 @@ function normalizeRecord(raw) {
     });
   }
   var paintColor = typeof r.paintColor === 'string' && r.paintColor ? r.paintColor : 'blue';
+  var dailyDate = typeof r.dailyDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.dailyDate) ? r.dailyDate : '';
+  var dailyStreak = Math.max(0, Math.floor(Number(r.dailyStreak) || 0));
   return {
     cleared: cleared,
     skin: skin,
@@ -972,7 +1054,9 @@ function normalizeRecord(raw) {
     stickers: stickers,
     wall: wall,
     walls: walls,
-    paintColor: paintColor
+    paintColor: paintColor,
+    dailyDate: dailyDate,
+    dailyStreak: dailyStreak
   };
 }
 
@@ -1613,6 +1697,10 @@ module.exports = {
   // 闯关
   createRecord: createRecord,
   normalizeRecord: normalizeRecord,
+  dayKey: dayKey,
+  canClaimDaily: canClaimDaily,
+  claimDaily: claimDaily,
+  homeStatus: homeStatus,
   levelInfo: levelInfo,
   stageDef: stageDef,
   describeStage: describeStage,
@@ -2956,6 +3044,19 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
   ctx.font = '600 12px sans-serif';
   ctx.fillText('关卡 ›', lbX + lbW / 2, lbY + lbH / 2);
 
+  var dailyButton = null;
+  if (info.dailyLabel) {
+    var dailyW = 56;
+    dailyButton = { x: lbX + lbW + 8, y: lbY, w: dailyW, h: lbH };
+    ctx.fillStyle = info.dailyReady ? theme.primary : 'rgba(90,169,230,0.16)';
+    roundRect(ctx, dailyButton.x, dailyButton.y, dailyButton.w, dailyButton.h, lbH / 2);
+    ctx.fill();
+    ctx.fillStyle = info.dailyReady ? '#FFFFFF' : theme.primaryDark;
+    ctx.textAlign = 'center';
+    ctx.font = '600 12px sans-serif';
+    ctx.fillText(info.dailyLabel, dailyButton.x + dailyButton.w / 2, lbY + lbH / 2);
+  }
+
   var skinButton = null;
   if (info.skinName && (info.mode === 'endless' || info.mode === 'relax' || info.mode === 'park' || info.mode === 'wall')) {
     var sbW = 64, sbX = lbX + lbW + 8;
@@ -2983,6 +3084,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
 
   // 关卡名和「关卡」按钮同一行：按钮在左，关卡信息在右。贴纸墙紧跟在按钮后面。
   var headLeft = pad + lbW + 10;
+  if (dailyButton) headLeft = dailyButton.x + dailyButton.w + 10;
   if (skinButton) headLeft = skinButton.x + skinButton.w + 10;
   ctx.fillStyle = theme.primaryDark;
   var wallTitleOnRow = false;
@@ -3000,7 +3102,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
       : (info.mode === 'endless' ? '无尽模式'
         : (info.mode === 'park' ? (info.parkName || '泡泡乐园')
           : '第 ' + info.level + ' 关 · ' + (info.stageName || '')));
-    var headFit = fitText(ctx, head, Math.max(80, layout.headRight - headLeft), 13, 11, '600');
+    var headFit = fitText(ctx, head, Math.max(48, layout.headRight - headLeft), 13, 10, '600');
     ctx.font = '600 ' + headFit.size + 'px sans-serif';
     ctx.fillText(headFit.text, layout.headRight, layout.rowY);
   }
@@ -3156,6 +3258,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     levelButton: { x: lbX, y: lbY, w: lbW, h: lbH },
     skinButton: skinButton,
     backButton: backButton,
+    dailyButton: dailyButton,
     bottom: layout.bottom
   };
 }
@@ -3302,6 +3405,104 @@ function drawModal(ctx, width, height, theme, data, now) {
 
   ctx.restore();
   return btns;
+}
+
+/**
+ * 打开首页：今日贴纸、未完成形状、下一关。
+ * info 来自 logic.homeStatus。返回按钮 [{rect, action}]。
+ */
+function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButton) {
+  var data = info || {};
+  var top = overlayTop(safeTop, menuButton);
+  var pad = Math.max(16, width * 0.06);
+  var bottom = height - (safeBottom || 0) - 14;
+  var cardW = width - pad * 2;
+  var gap = height < 640 ? 10 : 14;
+  var buttons = [];
+
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = theme.text;
+  ctx.font = '700 26px sans-serif';
+  ctx.fillText('捏泡泡砰砰', width / 2, top + 28);
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '500 13px sans-serif';
+  ctx.fillText('今天先领贴纸，再接着拼、接着闯', width / 2, top + 54);
+
+  var y = top + 74;
+  var playH = 46;
+  var playY = bottom - playH;
+  var avail = playY - gap - y;
+  var dailyH = data.canClaim ? 118 : 86;
+  var wallH = 128;
+  var stageH = 72;
+  var need = dailyH + wallH + stageH + gap * 2;
+  if (need > avail) {
+    var scale = avail / need;
+    dailyH = Math.max(78, Math.floor(dailyH * scale));
+    wallH = Math.max(96, Math.floor(wallH * scale));
+    stageH = Math.max(60, Math.floor(stageH * scale));
+  }
+
+  function card(h) {
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    roundRect(ctx, pad, y, cardW, h, 18);
+    ctx.fill();
+  }
+
+  card(dailyH);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '600 12px sans-serif';
+  ctx.fillText('今日贴纸', pad + 16, y + 20);
+  ctx.fillStyle = theme.text;
+  var dailyFit = fitText(ctx, data.dailyLine || '', cardW - 32, 16, 12, '700');
+  ctx.font = '700 ' + dailyFit.size + 'px sans-serif';
+  ctx.fillText(dailyFit.text, pad + 16, y + 46);
+  if (data.canClaim) {
+    var claimRect = { x: pad + 16, y: y + dailyH - 50, w: cardW - 32, h: 36 };
+    drawButton(ctx, theme, claimRect, '领取 ' + (data.reward || 3) + ' 张贴纸', 'primary');
+    buttons.push({ rect: claimRect, action: 'home-claim' });
+  } else {
+    ctx.fillStyle = theme.success;
+    ctx.font = '500 12px sans-serif';
+    ctx.fillText('明天再来，还能再领', pad + 16, y + dailyH - 22);
+  }
+  y += dailyH + gap;
+
+  card(wallH);
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '600 12px sans-serif';
+  ctx.fillText('贴纸墙', pad + 16, y + 20);
+  ctx.fillStyle = theme.text;
+  var wallFit = fitText(ctx, data.wallLine || '', cardW - 32, 15, 12, '600');
+  ctx.font = '600 ' + wallFit.size + 'px sans-serif';
+  ctx.fillText(wallFit.text, pad + 16, y + 44);
+  ctx.fillStyle = theme.textMuted;
+  var stickerFit = fitText(ctx, data.stickerLine || '', cardW - 32, 13, 11, '500');
+  ctx.font = '500 ' + stickerFit.size + 'px sans-serif';
+  ctx.fillText(stickerFit.text, pad + 16, y + 66);
+  var wallRect = { x: pad + 16, y: y + wallH - 48, w: cardW - 32, h: 34 };
+  drawButton(ctx, theme, wallRect, '去拼形状', 'ghost');
+  buttons.push({ rect: wallRect, action: 'home-wall' });
+  y += wallH + gap;
+
+  card(stageH);
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '600 12px sans-serif';
+  ctx.fillText(data.stageLine || '下一关', pad + 16, y + 22);
+  ctx.fillStyle = theme.text;
+  var stageFit = fitText(ctx, data.stageName || '', cardW - 32, 16, 12, '700');
+  ctx.font = '700 ' + stageFit.size + 'px sans-serif';
+  ctx.fillText(stageFit.text, pad + 16, y + 48);
+
+  var playRect = { x: pad, y: playY, w: cardW, h: playH };
+  drawButton(ctx, theme, playRect, data.playLabel || '开始闯关', data.canClaim ? 'ghost' : 'primary');
+  buttons.push({ rect: playRect, action: 'home-play' });
+
+  ctx.restore();
+  return { buttons: buttons };
 }
 
 function overlayTop(safeTop, menuButton) {
@@ -3849,6 +4050,7 @@ module.exports = {
   drawButton: drawButton,
   drawQuote: drawQuote,
   drawModal: drawModal,
+  drawHome: drawHome,
   drawStages: drawStages,
   drawSkins: drawSkins,
   drawSkinTip: drawSkinTip,
@@ -3868,7 +4070,7 @@ module.exports = {
 __define("game.js", function (require, module) {
 /**
  * 入口状态机：闯关模式。
- * play(闯关) / relax(解压关) / endless(无尽) / stages / skins + modal(通关/失败/解压结束/解锁无尽)。
+ * home(打开首页) / play(闯关) / relax(解压关) / endless(无尽) / stages / skins + modal(通关/失败/解压结束/解锁无尽)。
  * 等级=通关数；通关解锁皮肤(解压/无尽装备)；每5关解压；通关12关解锁无尽。
  */
 var config = require('./src/config.js');
@@ -3877,7 +4079,8 @@ var parkLogic = require('./src/park.js');
 var render = require('./src/render.js');
 var platform = require('./src/platform.js');
 
-var screen = 'play';     // play|relax|endless|stages|skins
+var screen = 'home';     // home|play|relax|endless|stages|skins
+var wallFromHome = false;
 var mode = 'play';       // play|relax|endless（覆盖页不改）
 var stageState = null;   // 当前关 {stage,rule,game,startedAt,status}
 var endlessGame = null;  // 无尽模式泡泡场
@@ -3985,10 +4188,20 @@ function currentGame() {
   return stageState ? stageState.game : null;
 }
 
+function startHome() {
+  stageState = null;
+  park = null;
+  wallFromHome = false;
+  particles = []; ripples = []; flashes = []; combos = [];
+  quote = null; modal = null; rewardFx = null; pendingModal = null;
+  screen = 'home'; mode = 'play';
+}
+
 function startStage(cleared) {
   stageState = logic.createStage(config, cleared, playField(), Math.random, Date.now(), false);
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null; park = null; rewardFx = null; pendingModal = null;
+  wallFromHome = false;
   lastQuoteAt = Date.now();
   screen = 'play'; mode = 'play';
 }
@@ -4002,6 +4215,7 @@ function startRelax() {
 }
 
 function startPark(kind) {
+  wallFromHome = false;
   var field = playField();
   if (kind === 'burst') park = parkLogic.createBurst(field, Date.now(), config);
   else if (kind === 'pop') park = parkLogic.createPop(field, Date.now(), config);
@@ -4018,6 +4232,23 @@ function startWall() {
   if (park) park.needAdLayout = canOfferStickerAd();
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null;
+}
+
+function leaveWall() {
+  saveWall();
+  park = null;
+  if (wallFromHome) startHome();
+  else startStage(record.cleared);
+}
+
+function claimToday() {
+  var n = logic.claimDaily(record, config, Date.now());
+  if (!n) {
+    skinTip = { text: '今天已经领过了', born: Date.now(), duration: 1400 };
+    return;
+  }
+  platform.setStorage(config.storage.record, record);
+  skinTip = { text: '贴纸 +' + n + '，可以去拼形状', born: Date.now(), duration: 1600 };
 }
 
 function refreshWall(viewAlbum, albumPage) {
@@ -4242,7 +4473,7 @@ function handleModalAction(action) {
     startStage(record.cleared);
   } else if (action === 'relax') startRelax();
   else if (action === 'park') startPark(logic.parkKind(record.cleared) || 'blow');
-  else if (action === 'wall') startWall();
+  else if (action === 'wall') { wallFromHome = false; startWall(); }
   else if (action === 'endless') startEndless();
   else if (action === 'retry') startStage(record.cleared);
   else if (action === 'stages') { screen = 'stages'; }
@@ -4257,7 +4488,9 @@ function buildStageHud(now) {
     mode: 'stage', level: stageState.stage.level, stageName: stageState.stage.name,
     brief: stageState.stage.brief || '',
     target: h.target, progress: h.progress, ratio: h.ratio,
-    timeLeft: logic.timeLeft(stageState, now)
+    timeLeft: logic.timeLeft(stageState, now),
+    dailyLabel: logic.canClaimDaily(record, now) ? '领取' : '今日',
+    dailyReady: logic.canClaimDaily(record, now)
   };
 }
 
@@ -4329,6 +4562,18 @@ function draw(now) {
   render.drawBackground(ctx, sys.width, sys.height, theme, now);
   buttons = [];
 
+  if (screen === 'home') {
+    var home = render.drawHome(
+      ctx, sys.width, sys.height, theme,
+      logic.homeStatus(record, config, now),
+      sys.safeTop, sys.safeBottom, sys.menuButton
+    );
+    (home.buttons || []).forEach(function (b) { buttons.push(b); });
+    render.drawSkinTip(ctx, sys.width, sys.height, theme, skinTip, now);
+    ctx.restore();
+    return;
+  }
+
   if (mode === 'park' && park) {
     if (park.kind === 'burst') render.drawBurstPark(ctx, park, theme, now, colorOf);
     else if (park.kind === 'pop') render.drawPopPark(ctx, park, theme, now, colorOf);
@@ -4388,6 +4633,7 @@ function draw(now) {
   buttons.push({ rect: hud.levelButton, action: 'stages' });
   if (hud.skinButton) buttons.push({ rect: hud.skinButton, action: 'skins' });
   if (hud.backButton) buttons.push({ rect: hud.backButton, action: 'wall-done' });
+  if (hud.dailyButton) buttons.push({ rect: hud.dailyButton, action: 'home' });
 
   render.drawQuote(ctx, sys.width, sys.height, theme, quote, now);
   if (screen !== 'stages' && screen !== 'skins' && !modal) {
@@ -4576,6 +4822,18 @@ function onTap(x, y) {
     return;
   }
 
+  if (screen === 'home') {
+    for (var h = 0; h < buttons.length; h++) {
+      if (!hit(buttons[h].rect, x, y)) continue;
+      var homeAct = buttons[h].action;
+      if (homeAct === 'home-claim') { claimToday(); return; }
+      if (homeAct === 'home-wall') { wallFromHome = true; startWall(); return; }
+      if (homeAct === 'home-play') { startStage(record.cleared); return; }
+      return;
+    }
+    return;
+  }
+
   // 覆盖页
   if (screen === 'stages' || screen === 'skins') {
     for (var k = 0; k < buttons.length; k++) {
@@ -4583,8 +4841,8 @@ function onTap(x, y) {
         var a = buttons[k].action;
         if (a === 'back') { screen = mode; return; }
         if (a === 'endless') { startEndless(); return; }
-        if (a === 'wall') { saveWall(); startWall(); return; }
-        if (a === 'wall-done') { saveWall(); park = null; startStage(record.cleared); return; }
+        if (a === 'wall') { wallFromHome = false; saveWall(); startWall(); return; }
+        if (a === 'wall-done') { leaveWall(); return; }
         if (a === 'skin') {
           var idx = buttons[k].index;
           var skin = config.themes[idx];
@@ -4610,7 +4868,8 @@ function onTap(x, y) {
       var act = buttons[b].action;
       if (act === 'stages') { screen = 'stages'; return; }
       if (act === 'skins') { screen = 'skins'; return; }
-      if (act === 'wall-done') { saveWall(); park = null; startStage(record.cleared); return; }
+      if (act === 'home') { startHome(); return; }
+      if (act === 'wall-done') { leaveWall(); return; }
       if (act === 'wall-ad') { watchStickerAd(); return; }
       if (act === 'wall-color') {
         park.paintColor = buttons[b].colorId;
@@ -4802,7 +5061,7 @@ platform.onShareTimeline(sharePayload);
 if (platform.isWx) wx.onWindowResize(resize);
 else window.addEventListener('resize', resize);
 
-startStage(record.cleared);
+startHome();
 requestAnimationFrame(loop);
 
 module.exports = {
@@ -4825,6 +5084,7 @@ module.exports = {
   getAudioStats: function () { return require('./src/audio.js').getStats(); },
   tap: onTap,
   resetGame: resetGame,
+  startHome: startHome,
   startStage: startStage,
   startRelax: startRelax,
   startPark: startPark,

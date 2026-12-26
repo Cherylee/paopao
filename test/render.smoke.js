@@ -60,6 +60,15 @@ sizes.forEach(function (sz) {
   var menu = { left: w - 97, top: 48, right: w - 10, bottom: 80, width: 87, height: 32 };
   var hud = render.drawHud(ctx, w, theme, stageHud, 47, menu);
   if (!(hud.levelButton.y >= menu.bottom)) throw new Error('按钮未避开胶囊 ' + w);
+  var dailyHud = render.drawHud(ctx, w, theme, {
+    mode: 'stage', level: 1, stageName: '色彩入门', target: '珊瑚红 ×5', progress: '3/5', ratio: 0.6, timeLeft: 47,
+    dailyLabel: '今日', dailyReady: false
+  }, 47, menu);
+  if (!dailyHud.dailyButton) throw new Error('闯关 HUD 缺少今日入口 ' + w);
+  if (!(dailyHud.dailyButton.x >= dailyHud.levelButton.x + dailyHud.levelButton.w + 4)) {
+    throw new Error('今日入口未放在关卡后面 ' + w);
+  }
+  if (dailyHud.dailyButton.y !== dailyHud.levelButton.y) throw new Error('今日入口未与关卡同一行 ' + w);
   ok('闯关 HUD ' + w + 'x' + h);
   render.drawHud(ctx, w, theme, relaxHud, 20);
   ok('解压 HUD ' + w + 'x' + h);
@@ -119,6 +128,29 @@ sizes.forEach(function (sz) {
 
   render.drawSkinTip(ctx, w, h, theme, { text: '已切换皮肤', born: 1000, duration: 1600 }, 1100);
   ok('皮肤提示 ' + w + 'x' + h);
+
+  var homeOpen = render.drawHome(ctx, w, h, theme, {
+    canClaim: true, reward: 3, dailyLine: '今天可领 3 张贴纸',
+    wallLine: '墙上还有 8 张，形状还没拼完', stickerLine: '手头还有 2 张贴纸',
+    stageLine: '下一关 · 第 4 关', stageName: '避雷指南', playLabel: '继续第 4 关'
+  }, 20, 0, menu);
+  var homeClaim = homeOpen.buttons.filter(function (b) { return b.action === 'home-claim'; })[0];
+  var homePlay = homeOpen.buttons.filter(function (b) { return b.action === 'home-play'; })[0];
+  var homeWall = homeOpen.buttons.filter(function (b) { return b.action === 'home-wall'; })[0];
+  if (!homeClaim || !homePlay || !homeWall) throw new Error('首页按钮缺失 ' + w);
+  if (homeClaim.rect.y + homeClaim.rect.h > h || homePlay.rect.y + homePlay.rect.h > h) {
+    throw new Error('首页按钮超出屏幕 ' + w);
+  }
+  if (homeWall.rect.y + homeWall.rect.h > homePlay.rect.y) throw new Error('首页卡片和开始按钮重叠 ' + w);
+  var homeDone = render.drawHome(ctx, w, h, theme, {
+    canClaim: false, reward: 3, dailyLine: '今日已领，连续 2 天',
+    wallLine: '还没有形状，领了贴纸就能开始拼', stickerLine: '闯关点开礼物泡泡，还能再收集',
+    stageLine: '从第 1 关开始', stageName: '色彩入门', playLabel: '开始闯关'
+  }, 47, 0, menu);
+  if (homeDone.buttons.some(function (b) { return b.action === 'home-claim'; })) {
+    throw new Error('已领取后仍显示领取按钮 ' + w);
+  }
+  ok('打开首页 ' + w + 'x' + h);
 });
 
 // 全部皮肤主题下画一遍背景+HUD

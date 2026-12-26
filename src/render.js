@@ -302,6 +302,19 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
   ctx.font = '600 12px sans-serif';
   ctx.fillText('关卡 ›', lbX + lbW / 2, lbY + lbH / 2);
 
+  var dailyButton = null;
+  if (info.dailyLabel) {
+    var dailyW = 56;
+    dailyButton = { x: lbX + lbW + 8, y: lbY, w: dailyW, h: lbH };
+    ctx.fillStyle = info.dailyReady ? theme.primary : 'rgba(90,169,230,0.16)';
+    roundRect(ctx, dailyButton.x, dailyButton.y, dailyButton.w, dailyButton.h, lbH / 2);
+    ctx.fill();
+    ctx.fillStyle = info.dailyReady ? '#FFFFFF' : theme.primaryDark;
+    ctx.textAlign = 'center';
+    ctx.font = '600 12px sans-serif';
+    ctx.fillText(info.dailyLabel, dailyButton.x + dailyButton.w / 2, lbY + lbH / 2);
+  }
+
   var skinButton = null;
   if (info.skinName && (info.mode === 'endless' || info.mode === 'relax' || info.mode === 'park' || info.mode === 'wall')) {
     var sbW = 64, sbX = lbX + lbW + 8;
@@ -329,6 +342,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
 
   // 关卡名和「关卡」按钮同一行：按钮在左，关卡信息在右。贴纸墙紧跟在按钮后面。
   var headLeft = pad + lbW + 10;
+  if (dailyButton) headLeft = dailyButton.x + dailyButton.w + 10;
   if (skinButton) headLeft = skinButton.x + skinButton.w + 10;
   ctx.fillStyle = theme.primaryDark;
   var wallTitleOnRow = false;
@@ -346,7 +360,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
       : (info.mode === 'endless' ? '无尽模式'
         : (info.mode === 'park' ? (info.parkName || '泡泡乐园')
           : '第 ' + info.level + ' 关 · ' + (info.stageName || '')));
-    var headFit = fitText(ctx, head, Math.max(80, layout.headRight - headLeft), 13, 11, '600');
+    var headFit = fitText(ctx, head, Math.max(48, layout.headRight - headLeft), 13, 10, '600');
     ctx.font = '600 ' + headFit.size + 'px sans-serif';
     ctx.fillText(headFit.text, layout.headRight, layout.rowY);
   }
@@ -502,6 +516,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     levelButton: { x: lbX, y: lbY, w: lbW, h: lbH },
     skinButton: skinButton,
     backButton: backButton,
+    dailyButton: dailyButton,
     bottom: layout.bottom
   };
 }
@@ -648,6 +663,104 @@ function drawModal(ctx, width, height, theme, data, now) {
 
   ctx.restore();
   return btns;
+}
+
+/**
+ * 打开首页：今日贴纸、未完成形状、下一关。
+ * info 来自 logic.homeStatus。返回按钮 [{rect, action}]。
+ */
+function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButton) {
+  var data = info || {};
+  var top = overlayTop(safeTop, menuButton);
+  var pad = Math.max(16, width * 0.06);
+  var bottom = height - (safeBottom || 0) - 14;
+  var cardW = width - pad * 2;
+  var gap = height < 640 ? 10 : 14;
+  var buttons = [];
+
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = theme.text;
+  ctx.font = '700 26px sans-serif';
+  ctx.fillText('捏泡泡砰砰', width / 2, top + 28);
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '500 13px sans-serif';
+  ctx.fillText('今天先领贴纸，再接着拼、接着闯', width / 2, top + 54);
+
+  var y = top + 74;
+  var playH = 46;
+  var playY = bottom - playH;
+  var avail = playY - gap - y;
+  var dailyH = data.canClaim ? 118 : 86;
+  var wallH = 128;
+  var stageH = 72;
+  var need = dailyH + wallH + stageH + gap * 2;
+  if (need > avail) {
+    var scale = avail / need;
+    dailyH = Math.max(78, Math.floor(dailyH * scale));
+    wallH = Math.max(96, Math.floor(wallH * scale));
+    stageH = Math.max(60, Math.floor(stageH * scale));
+  }
+
+  function card(h) {
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    roundRect(ctx, pad, y, cardW, h, 18);
+    ctx.fill();
+  }
+
+  card(dailyH);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '600 12px sans-serif';
+  ctx.fillText('今日贴纸', pad + 16, y + 20);
+  ctx.fillStyle = theme.text;
+  var dailyFit = fitText(ctx, data.dailyLine || '', cardW - 32, 16, 12, '700');
+  ctx.font = '700 ' + dailyFit.size + 'px sans-serif';
+  ctx.fillText(dailyFit.text, pad + 16, y + 46);
+  if (data.canClaim) {
+    var claimRect = { x: pad + 16, y: y + dailyH - 50, w: cardW - 32, h: 36 };
+    drawButton(ctx, theme, claimRect, '领取 ' + (data.reward || 3) + ' 张贴纸', 'primary');
+    buttons.push({ rect: claimRect, action: 'home-claim' });
+  } else {
+    ctx.fillStyle = theme.success;
+    ctx.font = '500 12px sans-serif';
+    ctx.fillText('明天再来，还能再领', pad + 16, y + dailyH - 22);
+  }
+  y += dailyH + gap;
+
+  card(wallH);
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '600 12px sans-serif';
+  ctx.fillText('贴纸墙', pad + 16, y + 20);
+  ctx.fillStyle = theme.text;
+  var wallFit = fitText(ctx, data.wallLine || '', cardW - 32, 15, 12, '600');
+  ctx.font = '600 ' + wallFit.size + 'px sans-serif';
+  ctx.fillText(wallFit.text, pad + 16, y + 44);
+  ctx.fillStyle = theme.textMuted;
+  var stickerFit = fitText(ctx, data.stickerLine || '', cardW - 32, 13, 11, '500');
+  ctx.font = '500 ' + stickerFit.size + 'px sans-serif';
+  ctx.fillText(stickerFit.text, pad + 16, y + 66);
+  var wallRect = { x: pad + 16, y: y + wallH - 48, w: cardW - 32, h: 34 };
+  drawButton(ctx, theme, wallRect, '去拼形状', 'ghost');
+  buttons.push({ rect: wallRect, action: 'home-wall' });
+  y += wallH + gap;
+
+  card(stageH);
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '600 12px sans-serif';
+  ctx.fillText(data.stageLine || '下一关', pad + 16, y + 22);
+  ctx.fillStyle = theme.text;
+  var stageFit = fitText(ctx, data.stageName || '', cardW - 32, 16, 12, '700');
+  ctx.font = '700 ' + stageFit.size + 'px sans-serif';
+  ctx.fillText(stageFit.text, pad + 16, y + 48);
+
+  var playRect = { x: pad, y: playY, w: cardW, h: playH };
+  drawButton(ctx, theme, playRect, data.playLabel || '开始闯关', data.canClaim ? 'ghost' : 'primary');
+  buttons.push({ rect: playRect, action: 'home-play' });
+
+  ctx.restore();
+  return { buttons: buttons };
 }
 
 function overlayTop(safeTop, menuButton) {
@@ -1195,6 +1308,7 @@ module.exports = {
   drawButton: drawButton,
   drawQuote: drawQuote,
   drawModal: drawModal,
+  drawHome: drawHome,
   drawStages: drawStages,
   drawSkins: drawSkins,
   drawSkinTip: drawSkinTip,

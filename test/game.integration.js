@@ -74,14 +74,32 @@ function findBubble(colorId) {
   }
   return null;
 }
-// 启动：闯关第1关
-assert.strictEqual(game.getScreen(), 'play', '启动在闯关界面');
+// 启动：先到首页，领今日贴纸后再闯关
+assert.strictEqual(game.getScreen(), 'home', '启动在首页');
+assert.ok(game.getButtons().some(function (b) { return b.action === 'home-claim'; }), '首页可领今日贴纸');
+assert.ok(game.getButtons().some(function (b) { return b.action === 'home-play'; }), '首页可开始闯关');
+assert.ok(game.getButtons().some(function (b) { return b.action === 'home-wall'; }), '首页可去拼形状');
+assert.ok(game.getSharePayload().title.indexOf('你能过几关') >= 0, '未通关时分享文案带钩子');
+assert.strictEqual(canvas.width, 390 * 3, '画布按 dpr 放大');
+tapButton('home-claim');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getRecord().stickers, 3, '领取今日贴纸');
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'home-claim'; }), '领过后当天不能再领');
+tapButton('home-play');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'play', '从首页进入闯关');
 assert.strictEqual(game.getMode(), 'play', '模式为闯关');
 assert.ok(game.getStageState(), '有关卡状态');
 assert.strictEqual(game.getStageState().stage.rule, 'clearColor', '第1关是色彩入门');
 assert.strictEqual(game.getInfo().level, 1, '等级=第1关');
-assert.ok(game.getSharePayload().title.indexOf('你能过几关') >= 0, '未通关时分享文案带钩子');
-assert.strictEqual(canvas.width, 390 * 3, '画布按 dpr 放大');
+assert.ok(game.getButtons().some(function (b) { return b.action === 'home'; }), '领过后闯关页仍有今日入口');
+tapButton('home');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'home', '今日入口回到首页');
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'home-claim'; }), '回到首页后当天仍不能再领');
+tapButton('home-play');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'play', '从首页再次进入闯关');
 
 // 戳一个泡泡：产生粒子涟漪音效
 var cleared0 = game.getRecord().cleared; // 在戳之前取基准
