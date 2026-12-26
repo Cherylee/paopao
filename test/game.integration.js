@@ -1,0 +1,257 @@
+/**
+ * 入口集成测试：假 DOM + 假时钟驱动 game.js，走闯关全流程。
+ * node test/game.integration.js
+ */
+var assert = require('assert');
+var path = require('path');
+var config = require('../src/config.js');
+var logic = require('../src/logic.js');
+
+var clock = 1700000000000;
+var realNow = Date.now;
+Date.now = function () { return clock; };
+
+var handlers = {};
+var gradient = { addColorStop: function () {} };
+var ctx = new Proxy({
+  fillStyle: '', strokeStyle: '', lineWidth: 1, lineJoin: '', lineCap: '',
+  globalAlpha: 1, font: '', textAlign: '', textBaseline: '',
+  createLinearGradient: function () { return gradient; },
+  createRadialGradient: function () { return gradient; },
+  measureText: function (t) { return { width: String(t).length * 12 }; }
+}, {
+  get: function (obj, prop) { if (prop in obj) return obj[prop]; return function () {}; },
+  set: function (obj, prop, value) { obj[prop] = value; return true; }
+});
+
+var canvas = {
+  width: 0, height: 0, style: {},
+  getContext: function () { return ctx; },
+  addEventListener: function (type, fn) { handlers[type] = fn; },
+  getBoundingClientRect: function () { return { left: 0, top: 0 }; }
+};
+
+var store = {};
+global.window = {
+  innerWidth: 390, innerHeight: 844, devicePixelRatio: 3,
+  localStorage: {
+    getItem: function (k) { return store[k] || null; },
+    setItem: function (k, v) { store[k] = v; }
+  },
+  addEventListener: function () {},
+  console: { log: function () {} }
+};
+global.document = { getElementById: function () { return canvas; } };
+global.requestAnimationFrame = function () {};
+
+var game = require(path.join(__dirname, '..', 'game.js'));
+game.step(clock, 16);
+
+function tap(x, y) { handlers.mousedown({ clientX: x, clientY: y }); }
+function tapButton(action) {
+  var btn = game.getButtons().filter(function (b) { return b.action === action; })[0];
+  assert.ok(btn, '找不到按钮: ' + action);
+  tap(btn.rect.x + btn.rect.w / 2, btn.rect.y + btn.rect.h / 2);
+}
+function tapModal(action) {
+  var btn = game.getButtons().filter(function (b) { return b.action === action; })[0];
+  assert.ok(btn, '找不到弹窗按钮: ' + action);
+  tap(btn.rect.x + btn.rect.w / 2, btn.rect.y + btn.rect.h / 2);
+}
+function waitModal(maxMs) {
+  var waited = 0;
+  while (!game.getModal() && waited < (maxMs || 2500)) {
+    clock += 50;
+    game.step(clock, 16);
+    waited += 50;
+  }
+}
+function findBubble(colorId) {
+  var g = game.getGame();
+  for (var i = 0; i < g.bubbles.length; i++) {
+    var b = g.bubbles[i];
+    if (b.state === 'floating' && (!colorId || b.colorId === colorId)) return b;
+  }
+  return null;
+}
+// 启动：闯关第1关
+assert.strictEqual(game.getScreen(), 'play', '启动在闯关界面');
+assert.strictEqual(game.getMode(), 'play', '模式为闯关');
+assert.ok(game.getStageState(), '有关卡状态');
+assert.strictEqual(game.getStageState().stage.rule, 'clearColor', '第1关是色彩入门');
+assert.strictEqual(game.getInfo().level, 1, '等级=第1关');
+assert.ok(game.getSharePayload().title.indexOf('你能过几关') >= 0, '未通关时分享文案带钩子');
+assert.strictEqual(canvas.width, 390 * 3, '画布按 dpr 放大');
+
+// 戳一个泡泡：产生粒子涟漪音效
+var cleared0 = game.getRecord().cleared; // 在戳之前取基准
+var first = findBubble();
+assert.ok(first, '有可戳泡泡');
+first.x = 100; first.y = 400; first.baseX = 100;
+tap(100, 400);
+assert.ok(game.getParticles().length > 0, '生成粒子');
+assert.ok(game.getRipples().length > 0, '生成涟漪');
+assert.ok(game.getAudioStats().pop >= 1, '戳破响一声');
+
+// 推进爆破动画
+clock += config.bubble.popAnimDuration + 20;
+game.step(clock, 16);
+
+// 戳目标色直到通关（clearColor 红色是主色，同色连爆累计达标）
+var tries = 0;
+while (!game.getModal() && tries < 80) {
+  var red = findBubble('red');
+  if (red) { red.x = 120; red.y = 400; red.baseX = 120; tap(120, 400); }
+  else { var any = findBubble(); if (any) { any.x = 130; any.y = 400; any.baseX = 130; tap(130, 400); } }
+  clock += config.bubble.popAnimDuration + 20; game.step(clock, 16);
+  tries++;
+}
+waitModal(2500);
+var modal = game.getModal();
+assert.ok(modal, '应出现通关弹窗');
+assert.strictEqual(modal.title, '通关！', '通关弹窗标题');
+assert.strictEqual(game.getRecord().cleared, cleared0 + 1, '通关数+1');
+assert.strictEqual(game.getSharePayload().title, '我通关了第' + game.getRecord().cleared + '关，你能过几关？', '通关后分享文案带当前关数');
+
+// 点"下一关"进第2关
+tapModal('next');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'play', '进入下一关');
+assert.strictEqual(game.getStageState().stage.rule, 'dualColor', '第2关是双色挑战');
+
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'rank'; }), '界面不再显示排行榜');
+
+// 关卡一览页进出
+tapButton('stages');
+assert.strictEqual(game.getScreen(), 'stages', '切到关卡一览');
+game.step(clock, 16);
+assert.ok(game.getButtons().some(function (b) { return b.action === 'back'; }), '关卡页有返回');
+tapButton('back');
+assert.strictEqual(game.getScreen(), 'play', '返回闯关');
+game.step(clock, 16);
+
+// 存档：写入通关数
+assert.ok(store[config.storage.record], '存档已写入');
+var saved = JSON.parse(store[config.storage.record]);
+assert.strictEqual(saved.cleared, game.getRecord().cleared, '通关数已存档');
+
+// 重置：回到当前关（不丢通关数）
+var clearedBefore = game.getRecord().cleared;
+game.resetGame();
+assert.strictEqual(game.getRecord().cleared, clearedBefore, '重置不丢通关数');
+assert.strictEqual(game.getScreen(), 'play', '重置后回到闯关');
+
+// 失败流程：让时间走完（限时到）
+game.startStage(game.getRecord().cleared);
+clock += 200; game.step(clock, 16);
+// 快进到限时结束
+var stage = game.getStageState();
+var skip = stage.rule.timeLimit + 200;
+clock += skip;
+game.step(clock, 16);
+var fmodal = game.getModal();
+assert.ok(fmodal && fmodal.title === '差一点！', '限时到判失败弹窗');
+assert.ok(config.ads.enabled && config.ads.rewardedReviveId, '已填入激励视频广告位');
+assert.ok(fmodal.extra && fmodal.extra.action === 'revive', '失败弹窗出现看广告复活');
+tapModal('revive');
+clock += 20; game.step(clock, 16);
+assert.ok(!game.getModal(), '看完广告后关闭失败弹窗');
+assert.strictEqual(game.getStageState().status, 'playing', '复活后继续本关');
+assert.ok(game.getStageState().revived, '本关本轮已复活');
+assert.ok(logic.timeLeft(game.getStageState(), clock) >= 19, '复活后补回继续时间');
+
+// 复活后再失败，本轮不能再复活
+clock += game.getStageState().rule.timeLimit + 200;
+game.step(clock, 16);
+fmodal = game.getModal();
+assert.ok(fmodal && fmodal.title === '差一点！', '复活后再次失败');
+assert.ok(!fmodal.extra, '每关每次尝试只能复活一次');
+
+// 重试本关
+tapModal('retry');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'play', '重试回到闯关');
+assert.ok(!game.getModal(), '弹窗关闭');
+
+// 泡泡乐园：通关到第5关后触发吹泡泡
+game.getRecord().cleared = 4; // 假设已通关4关
+game.startStage(4);
+clock += 200; game.step(clock, 16);
+var stage5 = game.getStageState();
+stage5.rule.onPop({ colorId: 'red', count: 9 }, clock);
+stage5.rule.onPop({ colorId: 'blue', count: 9 }, clock);
+stage5.rule.onPop({ colorId: 'green', count: 9 }, clock);
+clock += 20; game.step(clock, 16);
+waitModal(2500);
+var m5 = game.getModal();
+assert.ok(m5 && m5.primary && m5.primary.action === 'park', '第5关后进入乐园');
+tapModal('park');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getMode(), 'park', '进入泡泡乐园');
+assert.strictEqual(game.getPark().kind, 'blow', '第5关后是吹泡泡');
+game.pointerDown(180, 520);
+game.pointerMove(190, 500);
+clock += 400; game.step(clock, 16);
+game.pointerUp(190, 500);
+assert.ok(game.getPark().released >= 1, '松手后吹出泡泡');
+clock += config.park.blowDuration + 200;
+game.step(clock, 16);
+assert.ok(game.getModal() && game.getModal().primary.action === 'wall', '乐园结束可去贴纸墙');
+tapModal('wall');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getMode(), 'wall', '进入贴纸墙');
+game.getRecord().stickers = 2;
+game.startWall();
+game.step(clock, 16);
+assert.ok(game.getButtons().filter(function (b) { return b.action === 'wall-done'; }).length >= 2, '贴纸墙有顶部返回和底部返回游戏');
+game.pointerDown(160, 420);
+assert.strictEqual(game.getPark().placed.length, 1, '贴纸贴上墙');
+assert.strictEqual(game.getRecord().stickers, 1, '贴纸数量减少');
+tapButton('wall-done');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getMode(), 'play', '贴纸墙后回闯关');
+game.startWall();
+game.step(clock, 16);
+var wallBacks = game.getButtons().filter(function (b) { return b.action === 'wall-done'; });
+tap(wallBacks[wallBacks.length - 1].rect.x + 20, wallBacks[wallBacks.length - 1].rect.y + 16);
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getMode(), 'play', '底部返回游戏可回闯关');
+game.getRecord().stickers = 0;
+game.startWall();
+game.step(clock, 16);
+assert.ok(game.getButtons().some(function (b) { return b.action === 'wall-ad'; }), '贴纸为0时出现看广告领贴纸');
+tapButton('wall-ad');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getPark().stickers, 3, '看完广告领到3张贴纸');
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'wall-ad'; }), '领到贴纸后收起广告按钮');
+tapButton('wall-done');
+clock += 20; game.step(clock, 16);
+
+// 无尽模式：通关12关解锁
+game.getRecord().cleared = 12;
+game.startStage(12);
+clock += 200; game.step(clock, 16);
+assert.strictEqual(game.getStageState().stage.rule, 'bigBubble', '第13关是只戳大泡');
+// 直接测试无尽模式入口
+game.startEndless();
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getMode(), 'endless', '进入无尽模式');
+assert.ok(game.getGame(), '无尽模式有泡泡场');
+// 无尽模式戳泡泡累加 relaxPopped
+var rp0 = game.getRecord().relaxPopped;
+var eb = findBubble();
+if (eb) { eb.x = 160; eb.y = 400; eb.baseX = 160; tap(160, 400); }
+clock += 20; game.step(clock, 16);
+assert.ok(game.getRecord().relaxPopped >= rp0, '解压戳破数累加');
+
+// 关卡一览页：通关12关后有无尽入口
+game.startStage(game.getRecord().cleared);
+clock += 20; game.step(clock, 16);
+tapButton('stages');
+game.step(clock, 16);
+assert.ok(game.getButtons().some(function (b) { return b.action === 'endless'; }), '通关12关后关卡页有无尽入口');
+tapButton('back');
+game.step(clock, 16);
+
+Date.now = realNow;
+console.log('入口集成测试通过（闯关 → 通关弹窗 → 下一关 → 失败重试 → 关卡页 → 解压关 → 无尽模式 → 存档）');

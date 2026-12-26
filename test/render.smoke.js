@@ -1,0 +1,129 @@
+/**
+ * 渲染层冒烟测试：假 ctx 跑一遍所有绘制函数，多分辨率不抛错。
+ * node test/render.smoke.js
+ */
+var render = require('../src/render.js');
+var config = require('../src/config.js');
+
+var pass = 0;
+function ok(name) { pass++; console.log('  ok  ' + name); }
+
+var gradient = { addColorStop: function () {} };
+var ctx = new Proxy({
+  fillStyle: '', strokeStyle: '', lineWidth: 1, lineJoin: '', lineCap: '',
+  globalAlpha: 1, font: '', textAlign: '', textBaseline: '',
+  createLinearGradient: function () { return gradient; },
+  createRadialGradient: function () { return gradient; },
+  measureText: function (t) { return { width: String(t).length * 12 }; }
+}, {
+  get: function (obj, prop) { if (prop in obj) return obj[prop]; return function () {}; },
+  set: function (obj, prop, value) { obj[prop] = value; return true; }
+});
+
+var theme = config.theme;
+var sizes = [[320, 568], [375, 667], [390, 844], [430, 932], [768, 1024]];
+
+var stageHud = { mode: 'stage', level: 1, stageName: '色彩入门', target: '珊瑚红 ×5', progress: '3/5', ratio: 0.6, timeLeft: 47 };
+var relaxHud = { mode: 'relax', timeLeft: 25, ratio: 0.17 };
+var endlessHud = { mode: 'endless', score: 12340, popped: 56, maxCombo: 8, skinName: '晨曦海蓝' };
+
+sizes.forEach(function (sz) {
+  var w = sz[0], h = sz[1];
+  render.drawBackground(ctx, w, h, theme, 1000);
+  ok('渐变背景 ' + w + 'x' + h);
+
+  var b = { x: 100, y: 200, r: 30, state: 'floating', color: config.colors[0] };
+  render.drawBubble(ctx, b, theme, 1000, 260);
+  render.drawBubble(ctx, { x: 120, y: 220, r: 28, state: 'floating', color: config.colors[1], special: 'gold' }, theme, 1000, 260);
+  render.drawBubble(ctx, { x: 150, y: 240, r: 26, state: 'floating', color: config.colors[2], special: 'gift' }, theme, 1000, 260);
+  ok('漂浮泡泡 ' + w + 'x' + h);
+
+  render.drawFlashes(ctx, [{ x: 100, y: 200, r: 30, color: config.colors[0], born: 1000, duration: 180 }], theme, 1050);
+  render.drawRipples(ctx, [{ x: 100, y: 200, r: 30, color: config.colors[0], born: 1000, life: 500 }], theme, 1050);
+  render.drawParticles(ctx, [{ x: 100, y: 200, vx: 0.1, vy: 0.1, size: 4, color: '#FFF', born: 1000, duration: 560 }], theme, 1050);
+  render.drawCombos(ctx, [{ x: 100, y: 200, combo: 5, born: 1000, duration: 900 }], theme, 1050);
+  ok('涟漪与液滴 ' + w + 'x' + h);
+
+  render.drawHud(ctx, w, theme, stageHud, 20);
+  render.drawHud(ctx, w, theme, {
+    mode: 'stage', level: 7, stageName: '顺序色',
+    target: '按顺序爆：红→黄→蓝', progress: '红→黄→蓝',
+    brief: '按红→黄→蓝爆；点错清零，点起始色可重来', ratio: 0.2, timeLeft: 40
+  }, 20);
+  render.drawHud(ctx, w, theme, {
+    mode: 'stage', level: 9, stageName: '三色盛宴',
+    target: '红×10 黄×10 蓝×10', progress: '红0/10 黄0/10 蓝0/10',
+    brief: '红、黄、蓝分别凑满10个', ratio: 0, timeLeft: 40
+  }, 20);
+  var layout = render.hudLayout(w, 20, null, 'stage');
+  if (!(layout.bottom > layout.panelY && layout.headRight < w)) throw new Error('HUD 布局无效 ' + w);
+  var menu = { left: w - 97, top: 48, right: w - 10, bottom: 80, width: 87, height: 32 };
+  var hud = render.drawHud(ctx, w, theme, stageHud, 47, menu);
+  if (!(hud.levelButton.y >= menu.bottom)) throw new Error('按钮未避开胶囊 ' + w);
+  ok('闯关 HUD ' + w + 'x' + h);
+  render.drawHud(ctx, w, theme, relaxHud, 20);
+  ok('解压 HUD ' + w + 'x' + h);
+  render.drawHud(ctx, w, theme, { mode: 'park', parkName: '吹泡泡', parkHint: '按住吹大，松手飞走', timeLeft: 18, ratio: 0.3 }, 20);
+  var wallHud = render.drawHud(ctx, w, theme, { mode: 'wall', stickers: 2, skinName: '晨曦海蓝' }, 47, menu);
+  if (!wallHud.backButton) throw new Error('贴纸墙缺少返回按钮 ' + w);
+  if (!(wallHud.backButton.x + wallHud.backButton.w <= menu.left)) throw new Error('贴纸墙返回未避开胶囊 ' + w);
+  if (wallHud.skinButton && wallHud.backButton.x < wallHud.skinButton.x + wallHud.skinButton.w + 4) {
+    throw new Error('贴纸墙返回与皮肤按钮重叠 ' + w);
+  }
+  render.drawBlowPark(ctx, { bubbles: [{ x: 80, y: 200, r: 22, colorId: 'blue' }], holding: true, holdX: 100, holdY: 300, growR: 28 }, theme, 1000, function (id) { return config.colors[0]; });
+  render.drawBurstPark(ctx, { cx: 160, cy: 320, minR: 28, maxR: 92, r: 70, holding: true, shake: 0.8, colorIndex: 0, popping: null }, theme, 1000, function () { return config.colors[4]; });
+  render.drawPopPark(ctx, { bubbles: [{ x: 80, y: 240, r: 22, colorId: 'green' }] }, theme, 1000, function () { return config.colors[3]; });
+  render.drawDragPark(ctx, { tx: 180, ty: 260, tr: 42, bx: 120, by: 420, br: 28, colorId: 'blue' }, theme, 1000, function () { return config.colors[2]; });
+  render.drawWall(ctx, { field: { x: 0, y: 180, w: w, h: 400 }, grid: { cols: 6, rows: 6, cell: 48, x: 24, y: 200, w: 288, h: 288, r: 16 }, placed: [{ x: 80, y: 240, r: 16, colorId: 'red' }] }, theme, 1000, function () { return config.colors[1]; });
+  render.drawRewardFx(ctx, w, h, theme, { born: 1000, duration: 1400, title: '通关！', skinName: '森林薄荷', colors: config.colors }, 1400);
+  ok('乐园与奖励演出 ' + w + 'x' + h);
+  render.drawHud(ctx, w, theme, endlessHud, 20);
+  ok('无尽 HUD ' + w + 'x' + h);
+
+  render.drawHint(ctx, w, h, theme, 0);
+  render.drawQuote(ctx, w, h, theme, { text: '加油', born: 1000, duration: 2800 }, 1200);
+  ok('提示与弹句 ' + w + 'x' + h);
+
+  render.drawModal(ctx, w, h, theme, {
+    title: '通关！', accent: theme.star, lines: ['第1关 · 色彩入门 通关', '解锁皮肤 · 森林薄荷'],
+    primary: { label: '下一关', action: 'next' }, secondary: { label: '看关卡', action: 'stages' }
+  }, 1000);
+  render.drawModal(ctx, w, h, theme, {
+    title: '差一点！', accent: theme.fail, lines: ['第4关 · 避雷指南'],
+    primary: { label: '重试', action: 'retry' }, secondary: null
+  }, 1000);
+  render.drawModal(ctx, w, h, theme, {
+    title: '差一点！', accent: theme.fail, lines: ['第4关 · 避雷指南', '看完广告可继续本关'],
+    extra: { label: '看广告复活', action: 'revive' },
+    primary: { label: '重试', action: 'retry' }, secondary: { label: '关卡进度', action: 'stages' }
+  }, 1000);
+  ok('通关/失败弹窗 ' + w + 'x' + h);
+
+  render.drawStages(ctx, w, h, theme, {
+    cleared: 3, level: 4, stages: config.stages.map(function (st, i) { return { level: i + 1, name: st.name, theme: st.theme }; }), themes: config.themes, unlockAt: 12
+  }, 20, 0);
+  render.drawStages(ctx, w, h, theme, {
+    cleared: 64, level: 65, stages: require('../src/logic.js').roundStages(config, 64), themes: config.themes, unlockAt: 12
+  }, 20, 0);
+  ok('关卡一览 ' + w + 'x' + h);
+
+  render.drawSkins(ctx, w, h, theme, {
+    cleared: 3, themes: config.themes, equippedIndex: 0
+  }, 20, 0);
+  ok('皮肤弹窗 ' + w + 'x' + h);
+
+  render.drawSkinTip(ctx, w, h, theme, { text: '已切换皮肤', born: 1000, duration: 1600 }, 1100);
+  ok('皮肤提示 ' + w + 'x' + h);
+});
+
+// 全部皮肤主题下画一遍背景+HUD
+config.themes.forEach(function (skin) {
+  var t = {};
+  Object.keys(theme).forEach(function (k) { t[k] = theme[k]; });
+  Object.keys(skin).forEach(function (k) { if (k !== 'name') t[k] = skin[k]; });
+  render.drawBackground(ctx, 390, 844, t, 1000);
+  render.drawHud(ctx, 390, t, stageHud, 20);
+  ok('主题「' + skin.name + '」背景+HUD');
+});
+
+console.log('\n渲染冒烟测试全部通过（' + pass + ' 项）');

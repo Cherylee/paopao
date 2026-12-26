@@ -1,0 +1,323 @@
+/**
+ * 平台适配层：把微信小游戏 API 和浏览器 API 收敛成同一套接口。
+ * 业务代码只调用这里的方法，不直接碰 wx.*，这样同一份代码既能在
+ * 微信开发者工具里跑，也能在浏览器里直接打开预览。
+ */
+
+var isWx = typeof wx !== 'undefined' && typeof wx.getSystemInfoSync === 'function';
+
+function noop() {}
+
+/** 创建画布：小游戏用 wx.createCanvas()，浏览器用页面上的 <canvas> */
+function createCanvas() {
+  if (isWx) return wx.createCanvas();
+  return document.getElementById('game');
+}
+
+/** 读取右上角胶囊位置；低版本或失败时返回 null，界面走原来的固定避让 */
+function getMenuButton() {
+  if (!isWx || typeof wx.getMenuButtonBoundingClientRect !== 'function') return null;
+  try {
+    var rect = wx.getMenuButtonBoundingClientRect();
+    if (!rect || !rect.width) return null;
+    return {
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+/** 屏幕信息：统一返回逻辑像素宽高和设备像素比 */
+function getSystemInfo() {
+  if (isWx) {
+    var info = wx.getSystemInfoSync();
+    var safe = info.safeArea || { top: 0, bottom: info.windowHeight };
+    return {
+      width: info.windowWidth,
+      height: info.windowHeight,
+      dpr: info.pixelRatio || 2,
+      safeTop: safe.top || 0,
+      safeBottom: Math.max(0, info.windowHeight - (safe.bottom || info.windowHeight)),
+      menuButton: getMenuButton()
+    };
+  }
+  return {
+    width: window.innerWidth,
+    height: window.innerHeight,
+    dpr: window.devicePixelRatio || 1,
+    safeTop: 0,
+    safeBottom: 0,
+    menuButton: null
+  };
+}
+
+/** 触摸输入：把事件归一化成 {x, y}（逻辑像素） */
+function onTap(handler) {
+  onPointer({
+    start: function (x, y) { handler(x, y); }
+  });
+}
+
+function pointFromEvent(e, canvas) {
+  var t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e;
+  if (!canvas) return { x: t.clientX, y: t.clientY };
+  var rect = canvas.getBoundingClientRect();
+  return { x: t.clientX - rect.left, y: t.clientY - rect.top };
+}
+
+/** 按下、拖动、抬起。乐园玩法需要按住和拖动，闯关仍可只处理按下。 */
+function onPointer(handlers) {
+  handlers = handlers || {};
+  var start = handlers.start || noop;
+  var move = handlers.move || noop;
+  var end = handlers.end || noop;
+  if (isWx) {
+    wx.onTouchStart(function (e) {
+      var t = e.touches[0];
+      start(t.clientX, t.clientY);
+    });
+    wx.onTouchMove(function (e) {
+      var t = e.touches[0];
+      if (t) move(t.clientX, t.clientY);
+    });
+    wx.onTouchEnd(function (e) {
+      var t = (e.changedTouches && e.changedTouches[0]) || {};
+      end(t.clientX || 0, t.clientY || 0);
+    });
+    return;
+  }
+  var canvas = document.getElementById('game');
+  var dragging = false;
+  canvas.addEventListener('mousedown', function (e) {
+    dragging = true;
+    var p = pointFromEvent(e, canvas);
+    start(p.x, p.y);
+  });
+  window.addEventListener('mousemove', function (e) {
+    if (!dragging) return;
+    var p = pointFromEvent(e, canvas);
+    move(p.x, p.y);
+  });
+  window.addEventListener('mouseup', function (e) {
+    if (!dragging) return;
+    dragging = false;
+    var p = pointFromEvent(e, canvas);
+    end(p.x, p.y);
+  });
+  canvas.addEventListener('touchstart', function (e) {
+    var p = pointFromEvent(e, canvas);
+    start(p.x, p.y);
+    e.preventDefault();
+  }, { passive: false });
+  canvas.addEventListener('touchmove', function (e) {
+    var p = pointFromEvent(e, canvas);
+    move(p.x, p.y);
+    e.preventDefault();
+  }, { passive: false });
+  canvas.addEventListener('touchend', function (e) {
+    var p = pointFromEvent(e, canvas);
+    end(p.x, p.y);
+    e.preventDefault();
+  }, { passive: false });
+}
+
+/** 本地存储：最佳成绩等轻量数据 */
+function getStorage(key) {
+  try {
+    if (isWx) return wx.getStorageSync(key) || null;
+    var raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function setStorage(key, value) {
+  try {
+    if (isWx) wx.setStorageSync(key, value);
+    else window.localStorage.setItem(key, JSON.stringify(value));
+  } catch (err) {
+    // 存储失败不影响游戏继续玩
+  }
+}
+
+/** 加载图片：小游戏用 wx.createImage()，浏览器用 Image */
+function loadImage(src, onload) {
+  var img;
+  if (isWx) {
+    img = wx.createImage();
+    img.onload = function () { onload(img); };
+    img.src = src;
+    return img;
+  }
+  // Node 测试环境没有 Image，安全降级（渲染层回退 emoji）
+  if (typeof Image === 'undefined') return null;
+  img = new Image();
+  img.onload = function () { onload(img); };
+  // 浏览器预览：单文件内联的 base64 映射（build-preview 注入），否则用原路径
+  if (typeof window !== 'undefined' && window.__avatarData && window.__avatarData[src]) {
+    img.src = window.__avatarData[src];
+  } else {
+    img.src = src;
+  }
+  return img;
+}
+
+/** 主动拉起转发面板 */
+function share(payload) {
+  if (isWx) {
+    wx.shareAppMessage({
+      title: payload.title,
+      imageUrl: payload.imageUrl || '',
+      query: payload.query || ''
+    });
+    return;
+  }
+  if (window.console) window.console.log('[share]', payload);
+}
+
+/** 点亮右上角转发菜单（转发给好友 + 分享到朋友圈） */
+function showShareMenu() {
+  if (!isWx || !wx.showShareMenu) return;
+  try {
+    wx.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'] });
+  } catch (e) {
+    // 低版本基础库不支持分享到朋友圈时，退回只开转发
+    try { wx.showShareMenu({ menus: ['shareAppMessage'] }); } catch (e2) {}
+  }
+}
+
+/** 转发菜单（右上角胶囊）——设置转发卡片内容。payload 可以是对象或返回对象的函数 */
+function onShareAppMessage(payload) {
+  if (isWx) {
+    wx.onShareAppMessage(function () {
+      return typeof payload === 'function' ? payload() : payload;
+    });
+  }
+}
+
+/** 分享到朋友圈——设置朋友圈卡片内容。payload 可以是对象或返回对象的函数 */
+function onShareTimeline(payload) {
+  if (isWx && wx.onShareTimeline) {
+    wx.onShareTimeline(function () {
+      return typeof payload === 'function' ? payload() : payload;
+    });
+  }
+}
+
+/** 切后台 */
+function onHide(handler) {
+  if (isWx && wx.onHide) wx.onHide(handler);
+  else if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('pagehide', handler);
+  }
+}
+
+/** 轻震动反馈 */
+function vibrateShort() {
+  if (isWx && wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+  else noop();
+}
+
+/** 音效：转发到 audio 模块（模块内部做平台判断与静默兜底） */
+var audio = require('./audio.js');
+function unlockAudio() { audio.unlock(); }
+function playPop() { audio.playPop(); }
+function playCombo(count) { audio.playCombo(count); }
+
+var rewardedAd = null;
+var rewardedClose = null;
+
+function adsConfigured(ads) {
+  return !!(ads && ads.enabled && ads.rewardedReviveId);
+}
+
+/** 广告打开且具备展示条件时，才出现激励视频入口 */
+function canShowRewarded(ads) {
+  if (!ads || !ads.enabled) return false;
+  if (isWx) return adsConfigured(ads) && typeof wx.createRewardedVideoAd === 'function';
+  return true;
+}
+
+function canOfferRevive(ads) {
+  return canShowRewarded(ads);
+}
+
+function initAds(ads) {
+  rewardedAd = null;
+  rewardedClose = null;
+  if (!isWx || !adsConfigured(ads) || typeof wx.createRewardedVideoAd !== 'function') return;
+  try {
+    rewardedAd = wx.createRewardedVideoAd({ adUnitId: ads.rewardedReviveId });
+    rewardedAd.onLoad(function () {});
+    rewardedAd.onError(function () {});
+    rewardedAd.onClose(function (res) {
+      var watched = !res || res.isEnded;
+      var cb = rewardedClose;
+      rewardedClose = null;
+      if (cb) cb(!!watched);
+    });
+  } catch (e) {
+    rewardedAd = null;
+  }
+}
+
+/**
+ * 播放激励视频。done(true) 表示完整看完，可以发复活奖励。
+ * 浏览器预览没有微信广告，打开开关后直接视为看完，方便检查流程。
+ */
+function showRewardedVideo(ads, done) {
+  var finish = typeof done === 'function' ? done : noop;
+  if (!canShowRewarded(ads)) {
+    finish(false);
+    return;
+  }
+  if (!isWx) {
+    finish(true);
+    return;
+  }
+  if (!rewardedAd) {
+    finish(false);
+    return;
+  }
+  rewardedClose = finish;
+  rewardedAd.show().catch(function () {
+    rewardedAd.load().then(function () {
+      return rewardedAd.show();
+    }).catch(function () {
+      rewardedClose = null;
+      finish(false);
+    });
+  });
+}
+
+module.exports = {
+  isWx: isWx,
+  createCanvas: createCanvas,
+  getSystemInfo: getSystemInfo,
+  getMenuButton: getMenuButton,
+  onTap: onTap,
+  onPointer: onPointer,
+  loadImage: loadImage,
+  getStorage: getStorage,
+  setStorage: setStorage,
+  share: share,
+  showShareMenu: showShareMenu,
+  onShareAppMessage: onShareAppMessage,
+  onShareTimeline: onShareTimeline,
+  onHide: onHide,
+  vibrateShort: vibrateShort,
+  unlockAudio: unlockAudio,
+  playPop: playPop,
+  playCombo: playCombo,
+  canOfferRevive: canOfferRevive,
+  canShowRewarded: canShowRewarded,
+  initAds: initAds,
+  showRewardedVideo: showRewardedVideo
+};

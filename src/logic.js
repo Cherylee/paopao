@@ -1,0 +1,1115 @@
+/**
+ * 纯逻辑层：泡泡物理 + 闯关规则引擎（16 种独特玩法）+ 解压关 + 等级=通关数。
+ * 不依赖平台 API，可在 Node 里直接跑测试。
+ */
+
+var FLOATING = 'floating';
+var POPPING = 'popping';
+
+var nextId = 1;
+
+/** 在 [min,max] 间取随机 */
+function rand(rng, min, max) {
+  return min + rng() * (max - min);
+}
+
+function randInt(rng, min, max) {
+  return Math.floor(rand(rng, min, max + 1));
+}
+
+/** 洗牌（原地） */
+function shuffle(list, rng) {
+  for (var i = list.length - 1; i > 0; i--) {
+    var j = Math.floor(rng() * (i + 1));
+    var tmp = list[i];
+    list[i] = list[j];
+    list[j] = tmp;
+  }
+  return list;
+}
+
+/** 兼容两种签名：config 或 config.bubble */
+function bubbleCfg(config) {
+  return config.bubble || config;
+}
+
+/** 按 id 找颜色定义，找不到兜底到第一个 */
+function colorDef(config, id) {
+  var colors = config.colors || [];
+  for (var i = 0; i < colors.length; i++) {
+    if (colors[i].id === id) return colors[i];
+  }
+  return colors[0] || { id: 'unknown', name: '', solid: '#FFFFFF', light: '#FFFFFF', base: '#FFFFFF', dark: '#FFFFFF', rim: '#FFFFFF', glow: 'rgba(255,255,255,0.3)' };
+}
+
+function colorName(config, id) {
+  var c = colorDef(config, id);
+  return c.name || id;
+}
+
+/** HUD 挤在一行时用短名，避免和进度数字叠在一起 */
+function colorShort(id) {
+  var map = { red: '红', yellow: '黄', blue: '蓝', green: '绿', purple: '紫', orange: '橙' };
+  return map[id] || id;
+}
+
+/**
+ * 生成新一批的配色计划：一个主色占多数，另外几种颜色少量。
+ * mainColorOverride 指定主色（闯关规则用它保证目标色出现）。
+ */
+function prepareBatch(state, config, rng) {
+  var batch = config.batch;
+  var colors = config.colors || [];
+  if (!batch || colors.length === 0) return;
+
+  var total = batch.total;
+  var main = state.mainColorOverride
+    ? colorDef(config, state.mainColorOverride)
+    : colors[Math.floor(rng() * colors.length)];
+  var mainCount = Math.round(total * rand(rng, batch.mainShareMin, batch.mainShareMax));
+
+  var others = shuffle(colors.filter(function (c) { return c.id !== main.id; }).slice(), rng)
+    .slice(0, Math.min(batch.otherColorCount, colors.length - 1));
+
+  var counts = {};
+  counts[main.id] = mainCount;
+
+  var remain = total - mainCount;
+  var sum = 0;
+  others.forEach(function (c) {
+    var n = randInt(rng, batch.otherMin, batch.otherMax);
+    counts[c.id] = n;
+    sum += n;
+  });
+
+  var diff = remain - sum;
+  var guard = 0;
+  var idx = 0;
+  while (diff !== 0 && others.length > 0 && guard < 1000) {
+    var id = others[idx % others.length].id;
+    if (diff > 0) {
+      counts[id] += 1;
+      diff -= 1;
+    } else if (counts[id] > batch.otherMin) {
+      counts[id] -= 1;
+      diff += 1;
+    }
+    idx += 1;
+    guard += 1;
+  }
+  if (diff > 0) counts[main.id] += diff;
+
+  var queue = [];
+  Object.keys(counts).forEach(function (colorId) {
+    for (var i = 0; i < counts[colorId]; i++) queue.push(colorId);
+  });
+  shuffle(queue, rng);
+
+  state.queue = queue;
+  state.batchNo = (state.batchNo || 0) + 1;
+  state.mainColorId = main.id;
+  state.batchCounts = counts;
+}
+
+/** 取下一个要生成的颜色；队列空了就开新一批 */
+function nextColor(state, config, rng) {
+  if (!state.queue || state.queue.length === 0) prepareBatch(state, config, rng);
+  return state.queue.shift();
+}
+
+/**
+ * 挑一个屏幕内落点：采样若干候选 (x,y)，只排除明显重叠的点，不做「选最远」的强分散。
+ * 这样泡泡能铺得更满更密，同时仍然不会叠成一坨。
+ */
+function pickSpawnPoint(field, r, others, rng) {
+  var minX = field.x + r;
+  var maxX = field.x + field.w - r;
+  var minY = field.y + r;
+  var maxY = field.y + field.h - r;
+  if (maxX <= minX || maxY <= minY) {
+    return { x: field.x + field.w / 2, y: field.y + field.h / 2 };
+  }
+  var active = [];
+  for (var i = 0; i < others.length; i++) {
+    if (others[i].state === FLOATING) active.push(others[i]);
+  }
+  var minGap = 4;
+  var fallback = null;
+  var best = null;
+  var bestGap = -Infinity;
+  for (var s = 0; s < 24; s++) {
+    var cand = { x: minX + rng() * (maxX - minX), y: minY + rng() * (maxY - minY) };
+    if (!fallback) fallback = cand;
+    var nearest = Infinity;
+    for (var j = 0; j < active.length; j++) {
+      var o = active[j];
+      var dx = cand.x - o.x;
+      var dy = cand.y - o.y;
+      var gap = Math.sqrt(dx * dx + dy * dy) - (r + o.r);
+      if (gap < nearest) nearest = gap;
+      if (nearest < minGap) break;
+    }
+    if (nearest === Infinity) return cand;
+    if (nearest >= minGap) return cand;
+    if (nearest > bestGap) { bestGap = nearest; best = cand; }
+  }
+  return best || fallback || { x: field.x + field.w / 2, y: field.y + field.h / 2 };
+}
+
+/**
+ * 造一个泡泡，直接在屏幕内分散位置生出，保证屏幕上一直有泡泡。
+ */
+function makeBubble(config, field, rng, now, initial, colorId, others, speedFactor) {
+  var cfg = bubbleCfg(config);
+  var colors = config.colors || [];
+  var id = colorId;
+  if (!id) {
+    var picked = colors[Math.floor(rng() * colors.length)];
+    id = picked ? picked.id : 'unknown';
+  }
+  var r = rand(rng, cfg.minRadius, cfg.maxRadius);
+  var sizeRatio = (r - cfg.minRadius) / (cfg.maxRadius - cfg.minRadius);
+  var point = others
+    ? pickSpawnPoint(field, r, others, rng)
+    : { x: rand(rng, field.x + r, field.x + field.w - r), y: rand(rng, field.y + r, field.y + field.h - r) };
+  var baseX = point.x;
+  var fall = rand(rng, cfg.fallSpeedMin, cfg.fallSpeedMax) * (1.15 - sizeRatio * 0.3) * (speedFactor || 1);
+  return {
+    id: nextId++,
+    state: FLOATING,
+    x: baseX,
+    y: point.y,
+    baseX: baseX,
+    r: r,
+    fall: fall,
+    swayAmp: rand(rng, cfg.swayAmpMin, cfg.swayAmpMax),
+    swaySpeed: rand(rng, cfg.swaySpeedMin, cfg.swaySpeedMax),
+    phase: rand(rng, 0, Math.PI * 2),
+    colorId: id,
+    color: colorDef(config, id),
+    born: now,
+    popAt: 0
+  };
+}
+
+/** 创建游戏状态：无限泡泡场，mainColor 驱动批次主色，speed 控制下落倍率 */
+function createGame(config, field, rng, now, options) {
+  options = options || {};
+  var state = {
+    bubbles: [],
+    field: field,
+    popped: 0,
+    score: 0,
+    maxCombo: 0,
+    speedFactor: typeof options.speed === 'number' ? options.speed : 1,
+    mainColorOverride: options.mainColor || null,
+    config: config,
+    queue: [],
+    batchNo: 0,
+    mainColorId: null,
+    batchCounts: {}
+  };
+  prepareBatch(state, config, rng);
+
+  for (var i = 0; i < config.bubble.maxCount; i++) {
+    state.bubbles.push(makeBubble(config, field, rng, now, true, nextColor(state, config, rng), state.bubbles, state.speedFactor));
+  }
+  return state;
+}
+
+/** 泡泡是否至少有一部分在可见区域内 */
+function isVisible(b, field) {
+  return b.y + b.r > field.y &&
+    b.y - b.r < field.y + field.h &&
+    b.x + b.r > field.x &&
+    b.x - b.r < field.x + field.w;
+}
+
+/** 当前可见的漂浮泡泡 */
+function visibleBubbles(state) {
+  return state.bubbles.filter(function (b) {
+    return b.state === FLOATING && isVisible(b, state.field);
+  });
+}
+
+/** 当前屏幕上漂浮泡泡数量（含可见区域外的，用于清屏判定） */
+function floatingCount(state) {
+  var n = 0;
+  for (var i = 0; i < state.bubbles.length; i++) {
+    if (state.bubbles[i].state === FLOATING) n++;
+  }
+  return n;
+}
+
+/**
+ * 推进物理：泡泡下落 + 左右摆动，出界后在屏幕内随机位置重生。
+ */
+function advance(state, config, now, dt) {
+  var cfg = config.bubble;
+  var recycled = 0;
+  var field = state.field;
+  var rng = Math.random;
+
+  for (var i = 0; i < state.bubbles.length; i++) {
+    var b = state.bubbles[i];
+
+    if (b.state === POPPING) {
+      if (now - b.popAt >= cfg.popAnimDuration) {
+        if (state.noRespawn) {
+          state.bubbles.splice(i, 1);
+          i -= 1;
+        } else {
+          state.bubbles[i] = makeBubble(config, field, rng, now, false, nextColor(state, config, rng), state.bubbles, state.speedFactor);
+          recycled++;
+        }
+      }
+      continue;
+    }
+
+    b.y += b.fall * dt;
+    b.x = b.baseX + Math.sin(now * b.swaySpeed + b.phase) * b.swayAmp;
+
+    if (b.y - b.r > field.y + field.h) {
+      state.bubbles[i] = makeBubble(config, field, rng, now, false, nextColor(state, config, rng), state.bubbles, state.speedFactor);
+      recycled++;
+    }
+  }
+  return { recycled: recycled };
+}
+
+/** 命中检测：返回点中的泡泡索引（最上层优先） */
+function hitTest(state, x, y) {
+  for (var i = state.bubbles.length - 1; i >= 0; i--) {
+    var b = state.bubbles[i];
+    if (b.state !== FLOATING) continue;
+    var dx = x - b.x;
+    var dy = y - b.y;
+    if (dx * dx + dy * dy <= b.r * b.r * 1.1) return i;
+  }
+  return -1;
+}
+
+/** 戳破单个泡泡 */
+function popBubble(state, index, now) {
+  var b = state.bubbles[index];
+  if (!b || b.state !== FLOATING) return false;
+  b.state = POPPING;
+  b.popAt = now;
+  state.pops = (state.pops || 0) + 1;
+  state.popped += 1;
+  return true;
+}
+
+/**
+ * 同色连锁爆破：戳中某色，当前屏幕可见的同色泡泡一起破。
+ * @returns { colorId, count, bubbles, score }
+ */
+function popColor(state, colorId, now, options) {
+  options = options || {};
+  var stagger = options.stagger || 0;
+  var ox = options.originX;
+  var oy = options.originY;
+  var hits = [];
+
+  state.bubbles.forEach(function (b, index) {
+    if (b.state !== FLOATING || b.colorId !== colorId) return;
+    if (!isVisible(b, state.field)) return;
+    hits.push({ index: index, bubble: b });
+  });
+
+  if (ox !== undefined && oy !== undefined) {
+    hits.sort(function (a, b) {
+      var da = (a.bubble.x - ox) * (a.bubble.x - ox) + (a.bubble.y - oy) * (a.bubble.y - oy);
+      var db = (b.bubble.x - ox) * (b.bubble.x - ox) + (b.bubble.y - oy) * (b.bubble.y - oy);
+      return da - db;
+    });
+  }
+
+  hits.forEach(function (hit, i) {
+    hit.bubble.state = POPPING;
+    hit.bubble.popAt = now + i * stagger;
+  });
+
+  var count = hits.length;
+  state.pops = (state.pops || 0) + count;
+  state.popped += count;
+
+  var gained = chainScore(count, state.config);
+  state.score += gained;
+
+  return {
+    colorId: colorId,
+    count: count,
+    bubbles: hits.map(function (h) { return h.bubble; }),
+    score: gained
+  };
+}
+
+/**
+ * 局部同色连锁：只爆点中的泡泡，以及挨在一起的同色。
+ * 清屏关用这个，避免全屏同色一击清空。
+ */
+function popCluster(state, index, now, options) {
+  options = options || {};
+  var stagger = options.stagger || 0;
+  var linkMul = options.linkMul || 1.65;
+  var start = state.bubbles[index];
+  if (!start || start.state !== FLOATING) {
+    return { colorId: null, count: 0, bubbles: [], score: 0 };
+  }
+
+  var seen = {};
+  var queue = [index];
+  var hits = [];
+  seen[index] = true;
+
+  while (queue.length) {
+    var i = queue.shift();
+    var a = state.bubbles[i];
+    hits.push({ index: i, bubble: a });
+    for (var j = 0; j < state.bubbles.length; j++) {
+      if (seen[j]) continue;
+      var b = state.bubbles[j];
+      if (!b || b.state !== FLOATING || b.colorId !== a.colorId) continue;
+      if (!isVisible(b, state.field)) continue;
+      var dx = a.x - b.x;
+      var dy = a.y - b.y;
+      var lim = (a.r + b.r) * linkMul;
+      if (dx * dx + dy * dy <= lim * lim) {
+        seen[j] = true;
+        queue.push(j);
+      }
+    }
+  }
+
+  var ox = options.originX !== undefined ? options.originX : start.x;
+  var oy = options.originY !== undefined ? options.originY : start.y;
+  hits.sort(function (a, b) {
+    var da = (a.bubble.x - ox) * (a.bubble.x - ox) + (a.bubble.y - oy) * (a.bubble.y - oy);
+    var db = (b.bubble.x - ox) * (b.bubble.x - ox) + (b.bubble.y - oy) * (b.bubble.y - oy);
+    return da - db;
+  });
+
+  hits.forEach(function (hit, n) {
+    hit.bubble.state = POPPING;
+    hit.bubble.popAt = now + n * stagger;
+  });
+
+  var count = hits.length;
+  state.pops = (state.pops || 0) + count;
+  state.popped += count;
+  var gained = chainScore(count, state.config);
+  state.score += gained;
+
+  return {
+    colorId: start.colorId,
+    count: count,
+    bubbles: hits.map(function (h) { return h.bubble; }),
+    score: gained
+  };
+}
+
+/** 连锁得分：N 个同色一起爆，单个分值随 N 增加 */
+function chainScore(count, config) {
+  if (!count || !config || !config.score) return 0;
+  var s = config.score;
+  return Math.round(s.perBubble * count * (1 + (count - 1) * s.chainBonus));
+}
+
+// ============ 闯关：等级、关卡定义、规则引擎 ============
+
+/** 新建成绩记录：通关数决定等级，skin 是玩家选择的皮肤索引（解压/无尽用） */
+function createRecord() {
+  return { cleared: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [] };
+}
+
+/**
+ * 归一成绩记录：兼容旧累计分存档——玩法已改为闯关，旧 total 不再迁移，
+ * 但保留玩家已选皮肤（若仍合法）。新存档字段：cleared / skin / relaxPopped。
+ */
+function normalizeRecord(raw) {
+  var r = raw || {};
+  var cleared = Math.max(0, Number(r.cleared) || 0);
+  var relaxPopped = Math.max(0, Number(r.relaxPopped) || 0);
+  var skin = null;
+  if (r.skin !== null && r.skin !== undefined && isFinite(Number(r.skin))) {
+    var si = Math.floor(Number(r.skin));
+    if (si >= 0) skin = si;
+  }
+  var stickers = Math.max(0, Math.floor(Number(r.stickers) || 0));
+  var wall = [];
+  if (Array.isArray(r.wall)) {
+    r.wall.slice(0, 36).forEach(function (item) {
+      if (!item) return;
+      var x = Number(item.x);
+      var y = Number(item.y);
+      if (!isFinite(x) || !isFinite(y)) return;
+      wall.push({
+        x: x,
+        y: y,
+        r: Math.max(10, Math.min(28, Number(item.r) || 16)),
+        colorId: item.colorId || 'blue'
+      });
+    });
+  }
+  return { cleared: cleared, skin: skin, relaxPopped: relaxPopped, stickers: stickers, wall: wall };
+}
+
+/** 通关后进入的乐园玩法：每 5 关一次，第 12 关留给无尽解锁。吹泡泡、吹爆、点破飘泡、拖进光圈轮流出现 */
+function parkKind(cleared) {
+  var n = Math.max(0, Math.round(Number(cleared) || 0));
+  if (n <= 0 || n % 5 !== 0 || n === 12) return null;
+  var kinds = ['blow', 'burst', 'pop', 'drag'];
+  return kinds[(n / 5 - 1) % kinds.length];
+}
+
+/** 闯关中给一颗普通泡泡加上金泡泡或礼物泡泡。炸弹色不标记。 */
+function maybeMarkSpecial(game, config, now, bombId, rng) {
+  var rare = (config && config.rare) || {};
+  var random = rng || Math.random;
+  if (!game || !game.bubbles) return null;
+  if (now - (game.lastSpecialAt || 0) < (rare.interval || 6500)) return null;
+  var floating = game.bubbles.filter(function (b) { return b.state === FLOATING; });
+  if (floating.some(function (b) { return b.special; })) return null;
+  game.lastSpecialAt = now;
+  if (random() > (rare.chance === undefined ? 0.72 : rare.chance)) return null;
+  var candidates = floating.filter(function (b) {
+    return !b.special && (!bombId || b.colorId !== bombId);
+  });
+  if (!candidates.length) return null;
+  var bubble = candidates[Math.floor(random() * candidates.length)];
+  bubble.special = random() < 0.5 ? 'gold' : 'gift';
+  return bubble;
+}
+
+/** 一次爆破里带出的稀有泡泡效果 */
+function specialFromPop(bubbles) {
+  var gifts = 0;
+  var gold = false;
+  (bubbles || []).forEach(function (b) {
+    if (!b) return;
+    if (b.special === 'gift') gifts += 1;
+    if (b.special === 'gold') gold = true;
+  });
+  return { gifts: gifts, gold: gold };
+}
+
+/** 通关数 → 等级信息（等级=通关数+1，即当前所在关卡） */
+function levelInfo(cleared, config) {
+  var titles = (config && config.titles) || [];
+  var c = Math.max(0, Math.round(Number(cleared) || 0));
+  var level = c + 1;
+  var title = titles.length ? titles[Math.min(c, titles.length - 1)] : ('第 ' + level + ' 关');
+  return { level: level, cleared: c, title: title };
+}
+
+/** 第 cleared 关（0-based，即已通关 cleared 关后要打的下一关）的关卡定义 */
+function stageDef(config, cleared) {
+  var stages = config.stages || [];
+  if (!stages.length) {
+    return { rule: 'clearColor', name: '第 ' + (cleared + 1) + ' 关', theme: 0,
+      params: { color: 'red', count: 5, time: 60 }, level: cleared + 1, loop: 0 };
+  }
+  var idx = cleared % stages.length;
+  var base = stages[idx];
+  var loop = Math.floor(cleared / stages.length);
+  var params = scaleParams(base.params, loop, config.stageScale);
+  var stage = { rule: base.rule, name: base.name, theme: base.theme, brief: base.brief, params: params, level: cleared + 1, loop: loop };
+  stage.brief = describeStage(config, stage);
+  return stage;
+}
+
+/** 按当前关卡参数生成说明，循环加难后数字跟着变 */
+function describeStage(config, stage) {
+  if (!stage) return '';
+  var p = stage.params || {};
+  switch (stage.rule) {
+    case 'clearColor':
+      return '等' + colorName(config, p.color) + '够多再戳，一次至少' + (p.minPop || 1) + '个，凑满' + p.count + '个';
+    case 'dualColor':
+      return (p.colors || []).map(function (c) { return colorName(config, c.color); }).join('和') + '分别凑满，两边分开算';
+    case 'chainTimes':
+      return '完成' + p.times + '次同色连爆，每次至少连' + p.minChain + '个';
+    case 'avoidColor':
+      return '一次至少戳破' + (p.minPop || 1) + '个才计数，凑满' + p.count + '个，' + colorName(config, p.bomb) + '是炸弹，碰到就失败';
+    case 'bigChain':
+      return '制造' + p.times + '次大连爆，一次至少爆' + p.minSize + '个';
+    case 'speed':
+      return '限时戳破' + p.count + '个，同色连爆都算进去';
+    case 'orderColor':
+      return '按' + (p.order || []).map(function (c) { return colorShort(c); }).join('→') + '走' + (p.laps || 1) + '轮，每次至少' + (p.minBurst || 3) + '个；点错清零，点起始色可重来';
+    case 'clearScreen':
+      return '这关只爆挨着的同色，不补泡，清完屏幕';
+    case 'triColor':
+      return (p.colors || []).map(function (c) { return colorShort(c.color); }).join('、') + '分别凑满' + ((p.colors && p.colors[0] && p.colors[0].count) || 0) + '个';
+    case 'precise':
+      return '只有' + p.taps + '次机会，' + colorName(config, p.color) + '要凑满' + p.count + '个';
+    case 'keepChain':
+      return '撑满' + p.duration + '秒，每' + p.window + '秒内必须再连爆一次';
+    case 'avoidOrder':
+      return '按' + (p.order || []).map(function (c) { return colorShort(c); }).join('→') + '走' + (p.laps || 1) + '轮，每次至少' + (p.minBurst || 3) + '个，' + colorName(config, p.bomb) + '炸弹不能碰';
+    case 'bigBubble':
+      return '只戳够大的' + colorName(config, p.color) + '，小的点了也不算，凑满' + p.count + '个';
+    case 'mustChain':
+      return '完成' + p.times + '次连爆，每次至少' + p.minChain + '个，落单失败';
+    case 'switchTarget':
+      return '按' + (p.colors || []).map(function (c) { return colorShort(c.color); }).join('→') + '依次凑满，当前颜色会多一些，这关只爆挨着的同色';
+    case 'bombBig':
+      return '制造' + p.times + '次大连爆，一次至少' + p.minSize + '个，' + colorName(config, p.bomb) + '炸弹不能碰';
+    default:
+      return stage.brief || '';
+  }
+}
+
+/** 关卡页只展示当前这一轮的关卡，关卡号跟真实进度一致 */
+function roundStages(config, cleared) {
+  var stages = (config && config.stages) || [];
+  var n = stages.length || 12;
+  var level = Math.max(1, Math.round(Number(cleared) || 0) + 1);
+  var loop = Math.floor((level - 1) / n);
+  var start = loop * n;
+  return stages.map(function (st, i) {
+    var def = stageDef(config, start + i);
+    return { level: def.level, name: def.name, theme: def.theme, loop: def.loop, brief: def.brief };
+  });
+}
+
+/** 第 13 关起难度递增：目标加码、时限收紧，精准击和连击窗口也会跟着变 */
+function scaleParams(params, loop, scale) {
+  if (!loop || !scale) return params;
+  var p = JSON.parse(JSON.stringify(params));
+  var cs = scale.countStep || 1;
+  var ts = scale.timeStep || 3;
+  var tf = scale.timeFloor || 30;
+  if (typeof p.count === 'number') p.count += cs * loop;
+  if (Array.isArray(p.colors)) p.colors.forEach(function (c) { c.count += cs * loop; });
+  if (typeof p.times === 'number') p.times += cs * loop;
+  if (typeof p.time === 'number') p.time = Math.max(tf, p.time - ts * loop);
+  if (typeof p.taps === 'number') p.taps = Math.max(3, p.taps - loop);
+  if (typeof p.duration === 'number') p.duration = Math.max(tf, p.duration - ts * loop);
+  if (typeof p.window === 'number') p.window = Math.max(5, p.window - loop);
+  if (typeof p.minSize === 'number') p.minSize = Math.min(10, p.minSize + loop);
+  if (typeof p.minChain === 'number' && stageNeedsChainScale(p)) p.minChain = Math.min(8, p.minChain + (loop > 1 ? 1 : 0));
+  if (typeof p.minBurst === 'number') p.minBurst = Math.min(5, p.minBurst + (loop > 1 ? 1 : 0));
+  if (typeof p.minPop === 'number') p.minPop = Math.min(8, p.minPop + loop);
+  if (typeof p.minR === 'number') p.minR = Math.min(38, p.minR + loop);
+  return p;
+}
+
+function stageNeedsChainScale(p) {
+  return typeof p.times === 'number' && typeof p.minChain === 'number' && p.minChain >= 3;
+}
+
+/** 关卡主题对象（背景+主色+光斑） */
+function themeForStage(config, stage) {
+  var themes = config.themes || [];
+  if (!themes.length) return config.theme;
+  return themes[stage.theme % themes.length];
+}
+
+/** 皮肤索引是否已解锁：通关第 (index+1) 关即解锁 themes[index] */
+function isSkinUnlocked(index, cleared, config) {
+  var themes = (config && config.themes) || [];
+  return index >= 0 && index < themes.length && cleared >= index + 1;
+}
+
+/** 当前生效皮肤：玩家选了已解锁的就用它（解压/无尽模式），否则 null（闯关由关卡主题决定） */
+function equippedSkin(record, cleared, config) {
+  var themes = (config && config.themes) || [];
+  if (!themes.length) return null;
+  var picked = record && typeof record.skin === 'number' ? record.skin : -1;
+  if (picked >= 0 && picked < themes.length && isSkinUnlocked(picked, cleared, config)) return themes[picked];
+  return null;
+}
+
+/**
+ * 构建关卡规则对象。统一接口：
+ *   mainColor     驱动批次主色（让目标色占多数），null=随机
+ *   timeLimit     限时(ms)，0=不限
+ *   isRelax       是否解压关（到时自动结束，不算失败）
+ *   beforePop(bubble, now)  戳击瞬间、popColor 前调用，返回 'fail' 则本关失败
+ *   onTap(now)             命中泡泡后调用（用于计数戳击次数）
+ *   onPop(result, now)     popColor 后调用，更新进度
+ *   checkWin(game, now)    是否通关
+ *   checkFail(game, now)   是否失败（规则自定义，如碰炸弹）
+ *   hud(game, now)         { target, progress, ratio, chainWindow? }
+ */
+function buildRule(stage, config, now) {
+  var p = stage.params;
+  var timeLimit = (p.time || 0) * 1000;
+  var none = function () {};
+  var noop = { mainColor: null, timeLimit: timeLimit, isRelax: false,
+    beforePop: null, onTap: null, onPop: none, checkWin: function () { return false; },
+    checkFail: function () { return false; }, hud: function () { return { target: '', progress: '', ratio: 0 }; } };
+
+  switch (stage.rule) {
+    // 1. 色彩入门：戳破指定色 N 个
+    case 'clearColor': {
+      var popped = 0;
+      var minPop = p.minPop || 1;
+      return {
+        mainColor: p.color, timeLimit: timeLimit, isRelax: false,
+        hint: '等' + colorName(config, p.color) + '够多再戳 · 一次至少' + minPop + '个',
+        beforePop: null, onTap: null,
+        onPop: function (r) { if (r.colorId === p.color && r.count >= minPop) popped += r.count; },
+        checkWin: function () { return popped >= p.count; },
+        checkFail: function () { return false; },
+        hud: function () { return { target: colorName(config, p.color) + ' ×' + p.count + ' · 一次≥' + minPop, progress: popped + '/' + p.count, ratio: Math.min(1, popped / p.count) }; }
+      };
+    }
+    // 2. 双色挑战：两色各达 count
+    case 'dualColor': {
+      var targets = p.colors.map(function (c) { return { color: c.color, count: c.count, got: 0 }; });
+      return {
+        mainColor: p.colors[0].color, timeLimit: timeLimit, isRelax: false,
+        beforePop: null, onTap: null,
+        onPop: function (r) { targets.forEach(function (t) { if (t.color === r.colorId) t.got = Math.min(t.count, t.got + r.count); }); },
+        checkWin: function () { return targets.every(function (t) { return t.got >= t.count; }); },
+        checkFail: function () { return false; },
+        hud: function () {
+          var goal = targets.map(function (t) { return colorShort(t.color) + '×' + t.count; }).join(' ');
+          var txt = targets.map(function (t) { return colorShort(t.color) + t.got + '/' + t.count; }).join(' ');
+          var sum = targets.reduce(function (a, t) { return a + Math.min(1, t.got / t.count); }, 0);
+          return { target: goal, progress: txt, ratio: sum / targets.length };
+        }
+      };
+    }
+    // 3. 连爆起步：完成 X 次同色连爆（每次≥minChain）
+    case 'chainTimes': {
+      var times = 0;
+      return {
+        mainColor: null, timeLimit: timeLimit, isRelax: false,
+        beforePop: null, onTap: null,
+        onPop: function (r) { if (r.count >= p.minChain) times++; },
+        checkWin: function () { return times >= p.times; },
+        checkFail: function () { return false; },
+        hud: function () { return { target: '连爆 ' + p.times + ' 次(每次≥' + p.minChain + ')', progress: times + '/' + p.times, ratio: Math.min(1, times / p.times) }; }
+      };
+    }
+    // 4. 避雷指南：戳破 count 个，但 bomb 色是炸弹不能碰
+    case 'avoidColor': {
+      var got = 0;
+      var minPop2 = p.minPop || 1;
+      var safeMain = (config.colors[0] && config.colors[0].id) || 'red';
+      if (safeMain === p.bomb) safeMain = (config.colors[1] && config.colors[1].id) || 'yellow';
+      return {
+        mainColor: safeMain, timeLimit: timeLimit, isRelax: false,
+        hint: '一次至少' + minPop2 + '个才计数 · 避开炸弹',
+        beforePop: function (bubble) { if (bubble.colorId === p.bomb) return 'fail'; return null; },
+        onTap: null,
+        onPop: function (r) { if (r.count >= minPop2) got += r.count; },
+        checkWin: function () { return got >= p.count; },
+        checkFail: function () { return false; },
+        hud: function () { return { target: '戳破 ' + p.count + ' · 一次≥' + minPop2 + ' · 避开「' + colorName(config, p.bomb) + '」', progress: got + '/' + p.count, ratio: Math.min(1, got / p.count) }; }
+      };
+    }
+    // 5. 大爆炸：完成 X 次一次爆≥minSize
+    case 'bigChain': {
+      var big = 0;
+      return {
+        mainColor: null, timeLimit: timeLimit, isRelax: false,
+        beforePop: null, onTap: null,
+        onPop: function (r) { if (r.count >= p.minSize) big++; },
+        checkWin: function () { return big >= p.times; },
+        checkFail: function () { return false; },
+        hud: function () { return { target: '大连爆 ' + p.times + ' 次(每次≥' + p.minSize + ')', progress: big + '/' + p.times, ratio: Math.min(1, big / p.times) }; }
+      };
+    }
+    // 6. 极速时刻：限时内戳破 count 个
+    case 'speed': {
+      var done = 0;
+      return {
+        mainColor: null, timeLimit: timeLimit, isRelax: false,
+        beforePop: null, onTap: null,
+        onPop: function (r) { done += r.count; },
+        checkWin: function () { return done >= p.count; },
+        checkFail: function () { return false; },
+        hud: function () { return { target: '戳破 ' + p.count + ' 个', progress: done + '/' + p.count, ratio: Math.min(1, done / p.count) }; }
+      };
+    }
+    // 7. 顺序色：按 order 顺序各爆一次
+    case 'orderColor': {
+      var oi = 0;
+      var needBurst = p.minBurst || 3;
+      var laps = p.laps || 1;
+      var total = p.order.length * laps;
+      function wantColor() { return p.order[oi % p.order.length]; }
+      return {
+        mainColor: p.order[0], timeLimit: timeLimit, isRelax: false,
+        beforePop: null, onTap: null,
+        onPop: function (r) {
+          if (oi >= total) return;
+          if (r.colorId === wantColor()) {
+            if (r.count >= needBurst) oi++;
+          } else if (r.colorId === p.order[0]) {
+            oi = r.count >= needBurst ? 1 : 0;
+          } else {
+            oi = 0;
+          }
+        },
+        checkWin: function () { return oi >= total; },
+        checkFail: function () { return false; },
+        hud: function () {
+          var lap = Math.min(laps, Math.floor(oi / p.order.length) + 1);
+          var step = oi % p.order.length;
+          var doneLap = oi >= total;
+          var seq = p.order.map(function (c, i) {
+            if (doneLap || i < step) return '✓' + colorShort(c);
+            return colorShort(c);
+          }).join('→');
+          return { target: '顺序' + lap + '/' + laps + '轮 · 每次至少' + needBurst + '个', progress: seq, ratio: oi / total };
+        }
+      };
+    }
+    // 8. 清屏：只爆挨着的同色，不补泡，清到 0
+    case 'clearScreen': {
+      var startCount = (config.bubble && config.bubble.maxCount) || 28;
+      return {
+        mainColor: null, timeLimit: timeLimit, isRelax: false, noRespawn: true, localPop: true,
+        hint: '这关只爆挨着的同色 · 清完屏幕',
+        beforePop: null, onTap: null,
+        onPop: none,
+        checkWin: function (game) { return floatingCount(game) <= 0; },
+        checkFail: function () { return false; },
+        hud: function (game) {
+          var n = floatingCount(game);
+          return { target: '清完屏幕', progress: '还剩 ' + n, ratio: Math.min(1, Math.max(0, (startCount - n) / startCount)) };
+        }
+      };
+    }
+    // 9. 三色盛宴：三色各达 count
+    case 'triColor': {
+      var t3 = p.colors.map(function (c) { return { color: c.color, count: c.count, got: 0 }; });
+      return {
+        mainColor: p.colors[0].color, timeLimit: timeLimit, isRelax: false,
+        beforePop: null, onTap: null,
+        onPop: function (r) { t3.forEach(function (t) { if (t.color === r.colorId) t.got = Math.min(t.count, t.got + r.count); }); },
+        checkWin: function () { return t3.every(function (t) { return t.got >= t.count; }); },
+        checkFail: function () { return false; },
+        hud: function () {
+          var goal = t3.map(function (t) { return colorShort(t.color) + '×' + t.count; }).join(' ');
+          var txt = t3.map(function (t) { return colorShort(t.color) + t.got + '/' + t.count; }).join(' ');
+          var sum = t3.reduce(function (a, t) { return a + Math.min(1, t.got / t.count); }, 0);
+          return { target: goal, progress: txt, ratio: sum / t3.length };
+        }
+      };
+    }
+    // 10. 精准5击：限 taps 次内完成目标色 count
+    case 'precise': {
+      var taps = 0, hit = 0;
+      return {
+        mainColor: p.color, timeLimit: timeLimit, isRelax: false,
+        beforePop: null,
+        onTap: function () { taps++; },
+        onPop: function (r) { if (r.colorId === p.color) hit += r.count; },
+        checkWin: function () { return hit >= p.count; },
+        checkFail: function () { return taps >= p.taps && hit < p.count; },
+        revive: function () { taps = Math.max(0, p.taps - 2); },
+        hud: function () { return { target: colorName(config, p.color) + '×' + p.count + ' · 仅' + p.taps + '击', progress: hit + '/' + p.count + ' (击' + taps + '/' + p.taps + ')', ratio: Math.min(1, hit / p.count) }; }
+      };
+    }
+    // 11. 连击不间断：维持 duration 秒，每 window 秒内必须再连爆一次(≥minChain)
+    case 'keepChain': {
+      var last = now, start = now;
+      return {
+        mainColor: null, timeLimit: p.duration * 1000, isRelax: false,
+        beforePop: null, onTap: null,
+        onPop: function (r, t) { if (r.count >= p.minChain) last = t; },
+        checkWin: function (game, t) { return t - start >= p.duration * 1000; },
+        checkFail: function (game, t) { return t - last > p.window * 1000 && t - start > 500; },
+        revive: function (t) { last = t; },
+        hud: function (game, t) {
+          var hold = Math.min(p.duration, (t - start) / 1000);
+          var remain = Math.max(0, p.window - (t - last) / 1000);
+          return {
+            target: '每 ' + p.window + 's 连爆(≥' + p.minChain + ')',
+            progress: Math.round(hold) + 's · 剩' + remain.toFixed(1) + 's',
+            ratio: hold / p.duration
+          };
+        }
+      };
+    }
+    // 12. 终极混搭：按顺序爆色，同时避开炸弹
+    case 'avoidOrder': {
+      var oi2 = 0;
+      var needBurst2 = p.minBurst || 3;
+      var laps2 = p.laps || 1;
+      var total2 = p.order.length * laps2;
+      function wantColor2() { return p.order[oi2 % p.order.length]; }
+      return {
+        mainColor: p.order[0], timeLimit: timeLimit, isRelax: false,
+        beforePop: function (bubble) { if (bubble.colorId === p.bomb) return 'fail'; return null; },
+        onTap: null,
+        onPop: function (r) {
+          if (oi2 >= total2) return;
+          if (r.colorId === wantColor2()) {
+            if (r.count >= needBurst2) oi2++;
+          } else if (r.colorId === p.order[0]) {
+            oi2 = r.count >= needBurst2 ? 1 : 0;
+          } else {
+            oi2 = 0;
+          }
+        },
+        checkWin: function () { return oi2 >= total2; },
+        checkFail: function () { return false; },
+        hud: function () {
+          var lap = Math.min(laps2, Math.floor(oi2 / p.order.length) + 1);
+          var step = oi2 % p.order.length;
+          var doneLap = oi2 >= total2;
+          var seq = p.order.map(function (c, i) {
+            if (doneLap || i < step) return '✓' + colorShort(c);
+            return colorShort(c);
+          }).join('→');
+          return {
+            target: '顺序' + lap + '/' + laps2 + '轮 · 避开「' + colorName(config, p.bomb) + '」',
+            progress: seq,
+            ratio: oi2 / total2
+          };
+        }
+      };
+    }
+    // 13. 只戳大泡：目标色里只有够大的才计数
+    case 'bigBubble': {
+      var bigGot = 0;
+      var tappedBig = false;
+      return {
+        mainColor: p.color, timeLimit: timeLimit, isRelax: false, localPop: true,
+        hint: '只戳够大的' + colorName(config, p.color) + ' · 小的点了也不算',
+        beforePop: function (bubble) {
+          if (bubble.colorId === p.color && bubble.r < p.minR) return 'ignore';
+          tappedBig = bubble.colorId === p.color && bubble.r >= p.minR;
+          return null;
+        },
+        onTap: null,
+        onPop: function (r) {
+          if (!tappedBig || r.colorId !== p.color) return;
+          (r.bubbles || []).forEach(function (b) {
+            if (b && b.r >= p.minR) bigGot++;
+          });
+        },
+        checkWin: function () { return bigGot >= p.count; },
+        checkFail: function () { return false; },
+        hud: function () {
+          return { target: '大' + colorName(config, p.color) + ' ×' + p.count + ' · 小的不算', progress: bigGot + '/' + p.count, ratio: Math.min(1, bigGot / p.count) };
+        }
+      };
+    }
+    // 14. 不许落单：每次必须连爆，点到落单失败
+    case 'mustChain': {
+      var chainGot = 0;
+      var chainFail = false;
+      return {
+        mainColor: null, timeLimit: timeLimit, isRelax: false, localPop: true,
+        hint: '挨着的同色一起爆 · 落单就失败',
+        beforePop: null, onTap: null,
+        onPop: function (r) {
+          if (r.count >= p.minChain) chainGot++;
+          else chainFail = true;
+        },
+        checkWin: function () { return chainGot >= p.times; },
+        checkFail: function () { return chainFail; },
+        revive: function () { chainFail = false; },
+        hud: function () {
+          return { target: '连爆 ' + p.times + ' 次(每次≥' + p.minChain + ') · 落单失败', progress: chainGot + '/' + p.times, ratio: Math.min(1, chainGot / p.times) };
+        }
+      };
+    }
+    // 15. 换色收集：当前颜色凑满后才换下一种
+    case 'switchTarget': {
+      var steps = p.colors.map(function (c) { return { color: c.color, count: c.count, got: 0 }; });
+      var step = 0;
+      var api = {
+        mainColor: steps[0].color, timeLimit: timeLimit, isRelax: false, localPop: true,
+        hint: '按顺序凑色 · 当前颜色会多一些 · 只爆挨着的同色',
+        beforePop: null, onTap: null,
+        onPop: function (r) {
+          var cur = steps[step];
+          if (!cur || r.colorId !== cur.color) return;
+          cur.got = Math.min(cur.count, cur.got + r.count);
+          if (cur.got >= cur.count && step < steps.length - 1) {
+            step++;
+            api.mainColor = steps[step].color;
+          }
+        },
+        checkWin: function () { return steps.every(function (t) { return t.got >= t.count; }); },
+        checkFail: function () { return false; },
+        hud: function () {
+          var cur = steps[Math.min(step, steps.length - 1)];
+          var txt = steps.map(function (t, i) { return (i < step ? '✓' : '') + colorShort(t.color) + t.got + '/' + t.count; }).join(' ');
+          return { target: '先凑' + colorName(config, cur.color) + ' ×' + cur.count, progress: txt, ratio: steps.reduce(function (a, t) { return a + Math.min(1, t.got / t.count); }, 0) / steps.length };
+        }
+      };
+      return api;
+    }
+    // 16. 避雷大连爆：大连爆同时避开炸弹
+    case 'bombBig': {
+      var bombBig = 0;
+      var bombMain = (config.colors[0] && config.colors[0].id) || 'red';
+      if (bombMain === p.bomb) bombMain = (config.colors[1] && config.colors[1].id) || 'yellow';
+      return {
+        mainColor: bombMain, timeLimit: timeLimit, isRelax: false,
+        beforePop: function (bubble) { if (bubble.colorId === p.bomb) return 'fail'; return null; },
+        onTap: null,
+        onPop: function (r) { if (r.count >= p.minSize) bombBig++; },
+        checkWin: function () { return bombBig >= p.times; },
+        checkFail: function () { return false; },
+        hud: function () {
+          return { target: '大连爆 ' + p.times + ' 次 · 避开「' + colorName(config, p.bomb) + '」', progress: bombBig + '/' + p.times, ratio: Math.min(1, bombBig / p.times) };
+        }
+      };
+    }
+    default:
+      return noop;
+  }
+}
+
+/** 解压关规则：纯戳，无目标无失败，到时自动结束 */
+function relaxRule(config, now) {
+  return {
+    mainColor: null, timeLimit: config.relax.duration, isRelax: true,
+    beforePop: null, onTap: null, onPop: function () {},
+    checkWin: function () { return false; },
+    checkFail: function () { return false; },
+    hud: function () { return { target: '解压时间 · 放松戳', progress: '纯解压', ratio: 0 }; }
+  };
+}
+
+/** 创建一关：闯关 stage 或解压关(isRelax=true) */
+function createStage(config, cleared, field, rng, now, isRelax) {
+  var stage, rule, game;
+  if (isRelax) {
+    stage = { rule: 'relax', name: '解压关', theme: 0, params: {}, level: 0, loop: 0, isRelax: true };
+    rule = relaxRule(config, now);
+    game = createGame(config, field, rng, now, { speed: config.relax.bubbleBoost, mainColor: null });
+  } else {
+    stage = stageDef(config, cleared);
+    rule = buildRule(stage, config, now);
+    game = createGame(config, field, rng, now, { speed: 1, mainColor: rule.mainColor });
+    if (rule.noRespawn) game.noRespawn = true;
+  }
+  return { stage: stage, rule: rule, game: game, startedAt: now, status: 'playing' };
+}
+
+/**
+ * 推进一关：物理 + 通关/失败/到时判定。
+ * @returns 'won' | 'failed' | 'ended' | null
+ */
+function updateStage(stageState, config, now, dt) {
+  if (stageState.status !== 'playing') return null;
+  advance(stageState.game, config, now, dt);
+  var rule = stageState.rule;
+  var game = stageState.game;
+
+  if (rule.checkWin(game, now)) {
+    stageState.status = 'won';
+    return 'won';
+  }
+  if (rule.checkFail(game, now)) {
+    stageState.status = 'failed';
+    return 'failed';
+  }
+  if (rule.timeLimit > 0 && now - stageState.startedAt >= rule.timeLimit) {
+    if (rule.isRelax) {
+      stageState.status = 'ended';
+      return 'ended';
+    }
+    if (!rule.checkWin(game, now)) {
+      stageState.status = 'failed';
+      return 'failed';
+    }
+  }
+  return null;
+}
+
+/**
+ * 看完激励视频后复活：保留当前进度，清掉失败状态，并补一段继续时间。
+ * 每关每次尝试只允许复活一次，由调用方检查 stageState.revived。
+ */
+function reviveStage(stageState, now, bonusMs) {
+  if (!stageState || stageState.status !== 'failed') return false;
+  var bonus = Math.max(5000, Math.round(Number(bonusMs) || 20000));
+  var rule = stageState.rule || {};
+  if (typeof rule.revive === 'function') rule.revive(now);
+  if (rule.timeLimit > 0) {
+    var elapsed = now - stageState.startedAt;
+    if (elapsed >= rule.timeLimit) stageState.startedAt = now - rule.timeLimit + bonus;
+    else stageState.startedAt += bonus;
+  }
+  stageState.status = 'playing';
+  stageState.revived = true;
+  return true;
+}
+
+/** 关卡剩余时间(秒) */
+function timeLeft(stageState, now) {
+  if (!stageState.rule.timeLimit) return 0;
+  return Math.max(0, Math.ceil((stageState.rule.timeLimit - (now - stageState.startedAt)) / 1000));
+}
+
+/** 通关第 cleared 关后，是否该插入解压关（每 5 关一次，第 12 关不插） */
+function shouldRelax(config, cleared) {
+  var unlock = (config.endless && config.endless.unlockAt) || 12;
+  return cleared > 0 && cleared % 5 === 0 && cleared < unlock;
+}
+
+/** 无尽模式是否已解锁 */
+function endlessUnlocked(config, cleared) {
+  var unlock = (config.endless && config.endless.unlockAt) || 12;
+  return cleared >= unlock;
+}
+
+/**
+ * 是否弹出励志语：必须过了冷却时间，再按低概率触发。
+ */
+function maybeQuote(now, lastAt, config, rng) {
+  var q = config && config.quote;
+  var random = rng || Math.random;
+  if (!q || !q.lines || !q.lines.length) return null;
+  if (now - (lastAt || 0) < (q.minInterval || 0)) return null;
+  if (random() >= (q.chance === undefined ? 0.04 : q.chance)) return null;
+  var text = q.lines[Math.floor(random() * q.lines.length)] || q.lines[0];
+  return { text: text, born: now, duration: q.duration || 2800 };
+}
+
+module.exports = {
+  states: { floating: FLOATING, popping: POPPING },
+  // 泡泡物理
+  prepareBatch: prepareBatch,
+  nextColor: nextColor,
+  colorDef: colorDef,
+  pickSpawnPoint: pickSpawnPoint,
+  makeBubble: makeBubble,
+  createGame: createGame,
+  isVisible: isVisible,
+  visibleBubbles: visibleBubbles,
+  floatingCount: floatingCount,
+  advance: advance,
+  hitTest: hitTest,
+  popBubble: popBubble,
+  popColor: popColor,
+  popCluster: popCluster,
+  chainScore: chainScore,
+  // 闯关
+  createRecord: createRecord,
+  normalizeRecord: normalizeRecord,
+  levelInfo: levelInfo,
+  stageDef: stageDef,
+  describeStage: describeStage,
+  roundStages: roundStages,
+  scaleParams: scaleParams,
+  themeForStage: themeForStage,
+  isSkinUnlocked: isSkinUnlocked,
+  equippedSkin: equippedSkin,
+  buildRule: buildRule,
+  relaxRule: relaxRule,
+  createStage: createStage,
+  updateStage: updateStage,
+  reviveStage: reviveStage,
+  timeLeft: timeLeft,
+  shouldRelax: shouldRelax,
+  endlessUnlocked: endlessUnlocked,
+  maybeQuote: maybeQuote,
+  parkKind: parkKind,
+  maybeMarkSpecial: maybeMarkSpecial,
+  specialFromPop: specialFromPop
+};

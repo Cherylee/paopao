@@ -1,0 +1,392 @@
+/**
+ * 逻辑层单元测试：闯关规则引擎 + 泡泡物理。
+ * node test/logic.test.js
+ */
+var assert = require('assert');
+var logic = require('../src/logic.js');
+var config = require('../src/config.js');
+
+var pass = 0;
+function test(name, fn) {
+  fn();
+  pass += 1;
+  console.log('  ok  ' + name);
+}
+
+function seededRng(seed) {
+  var s = seed;
+  return function () {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
+
+var FIELD = { x: 0, y: 140, w: 390, h: 600 };
+
+// —— 泡泡物理 ——
+test('createGame 生成正确数量漂浮泡泡', function () {
+  var g = logic.createGame(config, FIELD, seededRng(7), 1000);
+  assert.strictEqual(g.bubbles.length, config.bubble.maxCount);
+  g.bubbles.forEach(function (b) {
+    assert.strictEqual(b.state, logic.states.floating);
+    assert.ok(b.r >= config.bubble.minRadius && b.r <= config.bubble.maxRadius);
+    assert.ok(b.fall > 0);
+  });
+});
+
+test('makeBubble 屏内生成', function () {
+  var b = logic.makeBubble(config, FIELD, seededRng(1), 1000, true);
+  assert.ok(b.y >= FIELD.y && b.y <= FIELD.y + FIELD.h);
+});
+
+test('pickSpawnPoint：屏内落点不越界', function () {
+  var rng = seededRng(9);
+  var others = [
+    { state: 'floating', x: 60, y: 200, r: 30 },
+    { state: 'floating', x: 320, y: 500, r: 30 }
+  ];
+  for (var i = 0; i < 20; i++) {
+    var p = logic.pickSpawnPoint(FIELD, 26, others, rng);
+    assert.ok(p.x >= FIELD.x + 26 && p.x <= FIELD.x + FIELD.w - 26);
+    assert.ok(p.y >= FIELD.y + 26 && p.y <= FIELD.y + FIELD.h - 26);
+  }
+});
+
+test('advance：下落 + 出界重生', function () {
+  var g = logic.createGame(config, FIELD, seededRng(3), 1000);
+  var b = g.bubbles[0];
+  var y0 = b.y;
+  logic.advance(g, config, 1200, 100);
+  assert.ok(b.y > y0, '下落');
+});
+
+test('hitTest 命中圆心', function () {
+  var g = logic.createGame(config, FIELD, seededRng(5), 1000);
+  g.bubbles = [g.bubbles[0]];
+  var b = g.bubbles[0];
+  assert.strictEqual(logic.hitTest(g, b.x, b.y), 0);
+  logic.popBubble(g, 0, 1000);
+  assert.strictEqual(logic.hitTest(g, b.x, b.y), -1);
+});
+
+test('popColor：可见同色一起爆', function () {
+  var g = logic.createGame(config, FIELD, seededRng(2), 1000);
+  var target = config.colors[0].id;
+  g.bubbles = [
+    { id: 1, state: 'floating', x: 100, y: 300, r: 20, baseX: 100, fall: 0.01, swayAmp: 0, swaySpeed: 0, phase: 0, colorId: target, color: logic.colorDef(config, target), born: 1000, popAt: 0 },
+    { id: 2, state: 'floating', x: 200, y: 320, r: 20, baseX: 200, fall: 0.01, swayAmp: 0, swaySpeed: 0, phase: 0, colorId: target, color: logic.colorDef(config, target), born: 1000, popAt: 0 }
+  ];
+  var res = logic.popColor(g, target, 1000, { originX: 100, originY: 300, stagger: 20 });
+  assert.strictEqual(res.count, 2);
+  assert.ok(res.score > 0);
+});
+
+test('chainScore 连锁越多分越高', function () {
+  assert.ok(logic.chainScore(10, config) > logic.chainScore(2, config) * 4);
+  assert.strictEqual(logic.chainScore(0, config), 0);
+});
+
+// —— 闯关：关卡定义 ——
+test('stageDef：前16关各一种玩法，第17关循环+难度递增', function () {
+  assert.strictEqual(config.stages.length, 16);
+  assert.strictEqual(logic.stageDef(config, 0).rule, 'clearColor');
+  assert.strictEqual(logic.stageDef(config, 0).level, 1);
+  assert.strictEqual(logic.stageDef(config, 11).rule, 'avoidOrder');
+  assert.strictEqual(logic.stageDef(config, 12).rule, 'bigBubble');
+  assert.strictEqual(logic.stageDef(config, 15).rule, 'bombBig');
+  var s17 = logic.stageDef(config, 16);
+  assert.strictEqual(s17.rule, 'clearColor');
+  assert.strictEqual(s17.loop, 1);
+  assert.ok(s17.params.count > config.stages[0].params.count, '数量递增');
+  assert.ok(s17.params.time <= config.stages[0].params.time, '时限递减');
+});
+
+test('themeForStage：每关对应主题', function () {
+  var s = logic.stageDef(config, 2);
+  var t = logic.themeForStage(config, s);
+  assert.strictEqual(t.name, config.themes[s.theme].name);
+});
+
+// —— 闯关：等级与皮肤 ——
+test('levelInfo：等级=通关数+1', function () {
+  assert.strictEqual(logic.levelInfo(0, config).level, 1);
+  assert.strictEqual(logic.levelInfo(5, config).level, 6);
+  assert.strictEqual(logic.levelInfo(5, config).cleared, 5);
+});
+
+test('isSkinUnlocked：通关第N关解锁第N套', function () {
+  assert.ok(!logic.isSkinUnlocked(0, 0, config), '未通关不解锁');
+  assert.ok(logic.isSkinUnlocked(0, 1, config), '通关第1关解锁第1套');
+  assert.ok(logic.isSkinUnlocked(4, 5, config), '通关第5关解锁第5套');
+  assert.ok(!logic.isSkinUnlocked(9, 5, config), '未通关第10关不解锁第10套');
+});
+
+test('equippedSkin：选已解锁的生效', function () {
+  assert.strictEqual(logic.equippedSkin({ skin: 0 }, 1, config).name, config.themes[0].name);
+  assert.strictEqual(logic.equippedSkin({ skin: 0 }, 0, config), null, '未解锁不返回');
+  assert.strictEqual(logic.equippedSkin({ skin: null }, 5, config), null, '未选返回 null');
+});
+
+test('normalizeRecord：兼容旧存档，保留皮肤', function () {
+  var r = logic.normalizeRecord({ total: 99999, skin: 2 });
+  assert.strictEqual(r.cleared, 0, '旧 total 不迁移为通关数');
+  assert.strictEqual(r.skin, 2, '保留已选皮肤');
+  assert.strictEqual(r.relaxPopped, 0);
+});
+
+// —— 闯关：规则引擎 ——
+test('clearColor 规则：戳够目标色通关', function () {
+  var ss = logic.createStage(config, 0, FIELD, seededRng(1), 1000, false);
+  var need = ss.stage.params.count;
+  assert.strictEqual(ss.stage.rule, 'clearColor');
+  ss.rule.onPop({ colorId: 'red', count: (ss.stage.params.minPop || 1) - 1 }, 1050);
+  assert.ok(!ss.rule.checkWin(ss.game, 1050), '一次不够不计数');
+  ss.rule.onPop({ colorId: 'red', count: need - 1 }, 1100);
+  assert.ok(!ss.rule.checkWin(ss.game, 1100), '未达目标不通关');
+  ss.rule.onPop({ colorId: 'red', count: ss.stage.params.minPop || 1 }, 1200);
+  assert.ok(ss.rule.checkWin(ss.game, 1200), '达到目标通关');
+});
+
+test('avoidColor 规则：碰炸弹色判失败', function () {
+  var ss = logic.createStage(config, 3, FIELD, seededRng(1), 1000, false);
+  assert.strictEqual(ss.stage.rule, 'avoidColor');
+  var bomb = { colorId: ss.stage.params.bomb };
+  assert.strictEqual(ss.rule.beforePop(bomb, 1100), 'fail', '碰炸弹返回 fail');
+  var safe = { colorId: 'red' };
+  assert.strictEqual(ss.rule.beforePop(safe, 1100), null, '安全色放行');
+});
+
+test('precise 规则：限击数用完未达标判失败', function () {
+  var ss = logic.createStage(config, 9, FIELD, seededRng(1), 1000, false);
+  assert.strictEqual(ss.stage.rule, 'precise');
+  var taps = ss.stage.params.taps;
+  for (var i = 0; i < taps; i++) ss.rule.onTap(1100);
+  assert.ok(ss.rule.checkFail(ss.game, 1100), '击数用完未达标判失败');
+});
+
+test('orderColor 规则：按顺序爆色推进', function () {
+  var ss = logic.createStage(config, 6, FIELD, seededRng(1), 1000, false);
+  var order = ss.stage.params.order;
+  ss.rule.onPop({ colorId: order[0], count: 3 }, 1100);
+  ss.rule.onPop({ colorId: order[1], count: 2 }, 1200);
+  assert.ok(!ss.rule.checkWin(ss.game, 1200), '连爆不够不推进');
+  ss.rule.onPop({ colorId: order[1], count: 3 }, 1250);
+  ss.rule.onPop({ colorId: order[2], count: 4 }, 1300);
+  assert.ok(!ss.rule.checkWin(ss.game, 1300), '一轮未完成');
+  ss.rule.onPop({ colorId: order[0], count: 3 }, 1350);
+  ss.rule.onPop({ colorId: order[1], count: 3 }, 1400);
+  ss.rule.onPop({ colorId: order[2], count: 4 }, 1450);
+  assert.ok(ss.rule.checkWin(ss.game, 1450), '两轮完成通关');
+  var ss2 = logic.createStage(config, 6, FIELD, seededRng(2), 1000, false);
+  ss2.rule.onPop({ colorId: order[0], count: 3 }, 1100);
+  ss2.rule.onPop({ colorId: order[2], count: 1 }, 1200);
+  assert.ok(!ss2.rule.checkWin(ss2.game, 1200), '顺序错误重置进度');
+  var ss3 = logic.createStage(config, 6, FIELD, seededRng(3), 1000, false);
+  ss3.rule.onPop({ colorId: order[0], count: 2 }, 1100);
+  ss3.rule.onPop({ colorId: order[2], count: 1 }, 1200);
+  ss3.rule.onPop({ colorId: order[0], count: 3 }, 1300);
+  ss3.rule.onPop({ colorId: order[1], count: 3 }, 1400);
+  ss3.rule.onPop({ colorId: order[2], count: 4 }, 1500);
+  ss3.rule.onPop({ colorId: order[0], count: 3 }, 1550);
+  ss3.rule.onPop({ colorId: order[1], count: 3 }, 1600);
+  ss3.rule.onPop({ colorId: order[2], count: 4 }, 1650);
+  assert.ok(ss3.rule.checkWin(ss3.game, 1650), '点错后点回起始色可重新起步');
+});
+
+test('popCluster：只爆挨着的同色，远处同色留下', function () {
+  var g = logic.createGame(config, FIELD, seededRng(2), 1000);
+  var target = 'red';
+  g.bubbles = [
+    { id: 1, state: 'floating', x: 100, y: 300, r: 20, baseX: 100, fall: 0, swayAmp: 0, swaySpeed: 0, phase: 0, colorId: target, color: logic.colorDef(config, target), born: 1000, popAt: 0 },
+    { id: 2, state: 'floating', x: 128, y: 300, r: 20, baseX: 128, fall: 0, swayAmp: 0, swaySpeed: 0, phase: 0, colorId: target, color: logic.colorDef(config, target), born: 1000, popAt: 0 },
+    { id: 3, state: 'floating', x: 320, y: 300, r: 20, baseX: 320, fall: 0, swayAmp: 0, swaySpeed: 0, phase: 0, colorId: target, color: logic.colorDef(config, target), born: 1000, popAt: 0 }
+  ];
+  var res = logic.popCluster(g, 0, 1000, { originX: 100, originY: 300, stagger: 0 });
+  assert.strictEqual(res.count, 2, '近处两颗一起爆');
+  assert.strictEqual(g.bubbles[2].state, 'floating', '远处同色还在');
+});
+
+test('clearScreen 规则：局部连锁且不补泡，清完才通关', function () {
+  var ss = logic.createStage(config, 7, FIELD, seededRng(4), 1000, false);
+  assert.strictEqual(ss.stage.rule, 'clearScreen');
+  assert.ok(ss.game.noRespawn, '清屏关关闭补泡');
+  assert.ok(ss.rule.localPop, '清屏关只用局部连锁');
+  var start = logic.floatingCount(ss.game);
+  var same = ss.game.bubbles.filter(function (b) { return b.colorId === ss.game.bubbles[0].colorId; }).length;
+  var res = logic.popCluster(ss.game, 0, 1000, {});
+  assert.ok(res.count >= 1, '至少爆掉点中的泡泡');
+  assert.ok(res.count <= same, '不会超过该色总数');
+  if (same > 1) assert.ok(res.count < start, '一击不会清完全场');
+  var afterPop = logic.floatingCount(ss.game);
+  assert.ok(!ss.rule.checkWin(ss.game, 1000), '没清完不通关');
+  logic.advance(ss.game, config, 1000 + config.bubble.popAnimDuration + 20, 16);
+  assert.strictEqual(logic.floatingCount(ss.game), afterPop, '动画结束后不补回');
+});
+
+test('scaleParams：循环关会收紧清屏时限、精准击和连击窗口', function () {
+  var loopedClear = logic.stageDef(config, 16 + 7);
+  assert.strictEqual(loopedClear.rule, 'clearScreen');
+  assert.ok(loopedClear.params.time < config.stages[7].params.time, '清屏时限下降');
+  var loopedPrecise = logic.stageDef(config, 16 + 9);
+  assert.strictEqual(loopedPrecise.rule, 'precise');
+  assert.ok(loopedPrecise.params.count > config.stages[9].params.count, '精准目标增加');
+  assert.ok(loopedPrecise.params.taps <= config.stages[9].params.taps, '精准击数不增加');
+  var loopedKeep = logic.stageDef(config, 16 + 10);
+  assert.strictEqual(loopedKeep.rule, 'keepChain');
+  assert.ok(loopedKeep.params.window <= config.stages[10].params.window, '连击窗口收紧');
+  assert.ok(loopedKeep.params.duration <= config.stages[10].params.duration, '连击时长收紧');
+});
+
+test('avoidOrder 规则：按顺序推进，碰炸弹失败，点回起始色可重来', function () {
+  var ss = logic.createStage(config, 11, FIELD, seededRng(5), 1000, false);
+  assert.strictEqual(ss.stage.rule, 'avoidOrder');
+  var order = ss.stage.params.order;
+  assert.strictEqual(ss.rule.beforePop({ colorId: ss.stage.params.bomb }, 1100), 'fail', '碰炸弹失败');
+  assert.strictEqual(ss.rule.beforePop({ colorId: order[0] }, 1100), null, '顺序色放行');
+  ss.rule.onPop({ colorId: order[0], count: 3 }, 1100);
+  ss.rule.onPop({ colorId: order[2], count: 2 }, 1200);
+  assert.ok(!ss.rule.checkWin(ss.game, 1200), '顺序错误未通关');
+  ss.rule.onPop({ colorId: order[0], count: 3 }, 1300);
+  ss.rule.onPop({ colorId: order[1], count: 2 }, 1400);
+  assert.ok(!ss.rule.checkWin(ss.game, 1400), '连爆不够不推进');
+  ss.rule.onPop({ colorId: order[1], count: 3 }, 1450);
+  ss.rule.onPop({ colorId: order[2], count: 4 }, 1500);
+  assert.ok(!ss.rule.checkWin(ss.game, 1500), '一轮未完成');
+  ss.rule.onPop({ colorId: order[0], count: 3 }, 1550);
+  ss.rule.onPop({ colorId: order[1], count: 3 }, 1600);
+  ss.rule.onPop({ colorId: order[2], count: 4 }, 1650);
+  assert.ok(ss.rule.checkWin(ss.game, 1650), '重来后按顺序完成通关');
+});
+
+test('keepChain HUD：显示连爆窗口剩余时间', function () {
+  var ss = logic.createStage(config, 10, FIELD, seededRng(1), 1000, false);
+  var hud = ss.rule.hud(ss.game, 1000);
+  assert.ok(hud.progress.indexOf('剩') >= 0, '进度里有窗口剩余');
+});
+
+test('keepChain 规则：撑满时长通关，超窗失败', function () {
+  var ss = logic.createStage(config, 10, FIELD, seededRng(1), 1000, false);
+  var dur = ss.stage.params.duration * 1000;
+  assert.ok(ss.rule.checkWin(ss.game, 1000 + dur), '撑满时长通关');
+  var win = ss.stage.params.window * 1000;
+  assert.ok(ss.rule.checkFail(ss.game, 1000 + win + 600), '超过窗口判失败');
+});
+
+test('updateStage：达标判通关', function () {
+  var ss = logic.createStage(config, 0, FIELD, seededRng(1), 1000, false);
+  ss.rule.onPop({ colorId: 'red', count: ss.stage.params.count }, 1100);
+  var ev = logic.updateStage(ss, config, 1200, 16);
+  assert.strictEqual(ev, 'won', '达标判通关');
+});
+
+test('parkKind：乐园四种玩法轮流出现', function () {
+  assert.strictEqual(logic.parkKind(5), 'blow');
+  assert.strictEqual(logic.parkKind(10), 'burst');
+  assert.strictEqual(logic.parkKind(15), 'pop');
+  assert.strictEqual(logic.parkKind(20), 'drag');
+  assert.strictEqual(logic.parkKind(4), null);
+  assert.strictEqual(logic.parkKind(12), null);
+  assert.strictEqual(logic.parkKind(25), 'blow');
+});
+
+test('roundStages：第65关显示当前这一轮', function () {
+  var rows = logic.roundStages(config, 64);
+  assert.strictEqual(rows.length, 16);
+  assert.strictEqual(rows[0].level, 65);
+  assert.strictEqual(rows[0].name, '色彩入门');
+  assert.strictEqual(rows[15].level, 80);
+});
+
+test('describeStage：循环关说明跟当前目标一致', function () {
+  var stage = logic.stageDef(config, 68);
+  assert.strictEqual(stage.rule, 'bigChain');
+  assert.ok(stage.brief.indexOf(String(stage.params.times)) >= 0);
+  assert.ok(stage.brief.indexOf(String(stage.params.minSize)) >= 0);
+});
+
+test('bigBubble：只有够大的目标色计数', function () {
+  var ss = logic.createStage(config, 12, FIELD, seededRng(2), 1000, false);
+  assert.strictEqual(ss.stage.rule, 'bigBubble');
+  assert.ok(ss.rule.localPop, '只戳大泡只用局部连锁');
+  assert.strictEqual(ss.rule.beforePop({ colorId: 'red', r: 20 }, 1100), 'ignore', '小红泡点了不算');
+  assert.strictEqual(ss.rule.beforePop({ colorId: 'red', r: 36 }, 1100), null, '大红泡可以戳');
+  ss.rule.onPop({ colorId: 'red', count: 2, bubbles: [{ r: 20 }, { r: 36 }] }, 1100);
+  assert.strictEqual(ss.rule.hud().progress, '1/10');
+});
+
+test('mustChain：落单失败，连爆计数', function () {
+  var ss = logic.createStage(config, 13, FIELD, seededRng(2), 1000, false);
+  assert.ok(ss.rule.localPop, '不许落单只用局部连锁');
+  ss.rule.onPop({ colorId: 'blue', count: 3 }, 1100);
+  assert.ok(!ss.rule.checkFail());
+  ss.rule.onPop({ colorId: 'red', count: 1 }, 1200);
+  assert.ok(ss.rule.checkFail(), '点到落单失败');
+});
+
+test('switchTarget：当前颜色凑满后才换下一种', function () {
+  var ss = logic.createStage(config, 14, FIELD, seededRng(2), 1000, false);
+  assert.ok(ss.rule.localPop, '换色收集只用局部连锁');
+  var need = ss.stage.params.colors[0].count;
+  ss.rule.onPop({ colorId: 'blue', count: need }, 1100);
+  assert.ok(ss.rule.hud().target.indexOf('珊瑚红') >= 0, '还没轮到蓝色');
+  ss.rule.onPop({ colorId: 'red', count: need }, 1200);
+  assert.ok(ss.rule.hud().target.indexOf('天空蓝') >= 0, '红色够了换蓝色');
+  assert.strictEqual(ss.rule.mainColor, 'blue', '换色后主色跟着变');
+});
+
+test('normalizeRecord：保留贴纸和贴纸墙', function () {
+  var rec = logic.normalizeRecord({ cleared: 5, stickers: 3, wall: [{ x: 40, y: 80, r: 16, colorId: 'blue' }] });
+  assert.strictEqual(rec.stickers, 3);
+  assert.strictEqual(rec.wall.length, 1);
+  assert.strictEqual(rec.wall[0].colorId, 'blue');
+});
+
+test('specialFromPop：统计金泡泡和礼物泡泡', function () {
+  var got = logic.specialFromPop([{ special: 'gold' }, { special: 'gift' }, {}]);
+  assert.strictEqual(got.gold, true);
+  assert.strictEqual(got.gifts, 1);
+});
+
+test('shouldRelax：每5关一次，第12关不插', function () {
+  assert.ok(!logic.shouldRelax(config, 0));
+  assert.ok(logic.shouldRelax(config, 5), '通关5关解压');
+  assert.ok(logic.shouldRelax(config, 10), '通关10关解压');
+  assert.ok(!logic.shouldRelax(config, 12), '第12关不解压');
+});
+
+test('endlessUnlocked：通关12关解锁', function () {
+  assert.ok(!logic.endlessUnlocked(config, 11));
+  assert.ok(logic.endlessUnlocked(config, 12));
+});
+
+test('reviveStage：失败后补时并清掉失败状态', function () {
+  var ss = logic.createStage(config, 0, FIELD, seededRng(1), 1000, false);
+  ss.status = 'failed';
+  var now = 1000 + ss.rule.timeLimit + 50;
+  assert.ok(logic.reviveStage(ss, now, 20000), '失败关可以复活');
+  assert.strictEqual(ss.status, 'playing');
+  assert.ok(ss.revived);
+  assert.ok(logic.timeLeft(ss, now) >= 19, '复活后补回继续时间');
+  var precise = logic.createStage(config, 9, FIELD, seededRng(1), 1000, false);
+  var taps = precise.stage.params.taps;
+  for (var i = 0; i < taps; i++) precise.rule.onTap(1100);
+  precise.status = 'failed';
+  logic.reviveStage(precise, 1200, 20000);
+  assert.ok(!precise.rule.checkFail(precise.game, 1200), '精准关复活后还能再戳');
+  var chain = logic.createStage(config, 13, FIELD, seededRng(2), 1000, false);
+  chain.rule.onPop({ colorId: 'red', count: 1 }, 1100);
+  chain.status = 'failed';
+  logic.reviveStage(chain, 1200, 20000);
+  assert.ok(!chain.rule.checkFail(), '落单失败复活后可继续');
+});
+
+test('createStage 解压关：纯戳无目标', function () {
+  var ss = logic.createStage(config, 0, FIELD, seededRng(1), 1000, true);
+  assert.strictEqual(ss.stage.isRelax, true);
+  assert.strictEqual(ss.rule.isRelax, true);
+  assert.ok(ss.rule.timeLimit > 0);
+  assert.ok(!ss.rule.checkWin(ss.game, 2000));
+  assert.ok(!ss.rule.checkFail(ss.game, 2000));
+});
+
+console.log('\n' + pass + ' 项逻辑测试通过');

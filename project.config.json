@@ -1,0 +1,95 @@
+{
+  "description": "捏泡泡砰砰 - 彩色泡泡同色连爆解压小游戏（通用版，未绑定品牌）",
+  "packOptions": {
+    "ignore": [
+      {
+        "value": "preview.html",
+        "type": "file"
+      },
+      {
+        "value": "openDataContext",
+        "type": "folder"
+      },
+      {
+        "value": ".cursor",
+        "type": "folder"
+      },
+      {
+        "value": "test",
+        "type": "folder"
+      },
+      {
+        "value": "tools",
+        "type": "folder"
+      },
+      {
+        "value": ".edge-shot",
+        "type": "folder"
+      },
+      {
+        "value": "assets/avatars",
+        "type": "folder"
+      },
+      {
+        "value": "assets/promo",
+        "type": "folder"
+      },
+      {
+        "value": "assets/avatar.png",
+        "type": "file"
+      },
+      {
+        "value": "assets/clean_watermark.py",
+        "type": "file"
+      },
+      {
+        "value": ".density-check.png",
+        "type": "file"
+      },
+      {
+        "value": ".shot-skins.png",
+        "type": "file"
+      },
+      {
+        "value": "shot-skins.png",
+        "type": "file"
+      },
+      {
+        "value": "_preview_check.png",
+        "type": "file"
+      }
+    ],
+    "include": []
+  },
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "postcss": true,
+    "minified": true,
+    "newFeature": true,
+    "compileWorklet": false,
+    "uglifyFileName": false,
+    "uploadWithSourceMap": true,
+    "enhance": false,
+    "packNpmManually": false,
+    "packNpmRelationList": [],
+    "minifyWXSS": true,
+    "minifyWXML": true,
+    "localPlugins": false,
+    "disableUseStrict": false,
+    "useCompilerPlugins": false,
+    "condition": false,
+    "babelSetting": {
+      "ignore": [],
+      "disablePlugins": [],
+      "outputPath": ""
+    }
+  },
+  "compileType": "game",
+  "appid": "wxf1ee9ec2ea467e56",
+  "projectname": "捏泡泡砰砰",
+  "condition": {},
+  "simulatorPluginLibVersion": {},
+  "isGameTourist": false,
+  "editorSetting": {}
+}
