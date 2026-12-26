@@ -104,7 +104,8 @@ function playField() {
   var wallStickers = park && park.kind === 'wall' ? park.stickers : (record.stickers || 0);
   var wallPainting = !park || park.kind !== 'wall' || park.viewAlbum === -1;
   var wallNeedAd = hudMode() === 'wall' && wallPainting && wallStickers <= 0 && platform.canShowRewarded(config.ads);
-  var bottomReserve = hudMode() === 'wall' ? (wallNeedAd ? 156 : 112) : 60;
+  // 调色板已移到画板旁边，无广告时底部只留按钮行，把腾出的高度还给画板/图鉴
+  var bottomReserve = hudMode() === 'wall' ? (wallNeedAd ? 156 : 70) : 60;
   return {
     x: 0,
     y: top,
@@ -158,6 +159,8 @@ function startPark(kind) {
 
 function startWall() {
   screen = 'wall'; mode = 'wall';
+  // 先清掉上一面墙，避免用旧贴纸数算可用高度（广告按钮会与图鉴条带重叠）
+  park = null;
   park = parkLogic.createWall(playField(), record, config);
   if (park) park.needAdLayout = canOfferStickerAd();
   particles = []; ripples = []; flashes = []; combos = [];
@@ -325,7 +328,7 @@ function onStageFailed() {
       ? ['第 ' + stage.level + ' 关 · ' + stage.name, '看完广告可继续本关']
       : ['第 ' + stage.level + ' 关 · ' + stage.name, '调整节奏，再试一次'],
     extra: canRevive ? { label: '看广告复活', action: 'revive' } : null,
-    primary: { label: '重试', action: 'retry' },
+    primary: null,
     secondary: { label: '关卡进度', action: 'stages' }
   };
 }
@@ -405,7 +408,6 @@ function handleModalAction(action) {
   else if (action === 'park') startPark(logic.parkKind(record.cleared) || 'blow');
   else if (action === 'wall') { wallFromHome = false; startWall(); }
   else if (action === 'endless') startEndless();
-  else if (action === 'retry') startStage(record.cleared);
   else if (action === 'stages') { screen = 'stages'; }
 }
 
@@ -455,19 +457,35 @@ function buildParkHud(now) {
 
 function buildWallHud() {
   var albumCount = park && park.walls ? park.walls.length : ((record.walls && record.walls.length) || 0);
+  var stickers = park ? park.stickers : (record.stickers || 0);
+  var stats;
+  if (park && park.viewAlbum === -1) {
+    var cur = parkLogic.currentShape(park);
+    stats = [
+      { label: '剩余贴纸', value: String(stickers) },
+      { label: '当前形状', value: cur ? cur.name : '爱心' },
+      { label: '拼贴进度', value: (park.placed ? park.placed.length : 0) + '/' + (cur ? cur.need : 40) }
+    ];
+  } else if (park && park.viewAlbum >= 0) {
+    stats = [
+      { label: '剩余贴纸', value: String(stickers) },
+      { label: '收藏册', value: albumCount + ' 张' },
+      { label: '当前', value: (park.viewAlbum + 1) + '/' + Math.max(1, albumCount) }
+    ];
+  } else {
+    stats = [
+      { label: '剩余贴纸', value: String(stickers) },
+      { label: '已收藏', value: albumCount + ' 张' },
+      { label: '当前页', value: ((park && park.albumPage) || 0) + 1 + '/' + ((park && park.albumPageCount) || 1) }
+    ];
+  }
   return {
     mode: 'wall',
-    stickers: park ? park.stickers : (record.stickers || 0),
+    stickers: stickers,
     skinName: activeSkin() ? activeSkin().name : '',
     stickerAd: canOfferStickerAd(),
     wallHint: wallHint(),
-    wallHintShort: park && park.viewAlbum === -2
-      ? '点缩略图查看形状'
-      : (park && park.viewAlbum >= 0
-        ? '翻看已收藏的形状'
-        : (park && parkLogic.wallFull(park)
-          ? '可改颜色，满意后收藏'
-          : (park && park.stickers ? '对照样例，自由拼形状' : (canOfferStickerAd() ? '看广告可领3张贴纸' : '闯关时点开礼物泡泡可收集')))),
+    wallStats: stats,
     viewAlbum: park ? park.viewAlbum : -1,
     albumCount: albumCount
   };
@@ -496,7 +514,7 @@ function draw(now) {
     var home = render.drawHome(
       ctx, sys.width, sys.height, theme,
       logic.homeStatus(record, config, now),
-      sys.safeTop, sys.safeBottom, sys.menuButton
+      sys.safeTop, sys.safeBottom, sys.menuButton, now
     );
     (home.buttons || []).forEach(function (b) { buttons.push(b); });
     render.drawSkinTip(ctx, sys.width, sys.height, theme, skinTip, now);
@@ -535,7 +553,12 @@ function draw(now) {
         };
         parkLogic.snapWall(wallView);
       }
-      render.drawWall(ctx, wallView, theme, now, colorOf);
+      var wallInfo = render.drawWall(ctx, wallView, theme, now, colorOf);
+      if (wallInfo && wallInfo.shapes) {
+        wallInfo.shapes.forEach(function (card) {
+          buttons.push({ rect: card.rect, action: 'wall-shape', index: card.index });
+        });
+      }
     }
   }
 
@@ -610,12 +633,17 @@ function draw(now) {
     if (painting) {
       var colors = config.colors || [];
       var dot = 22;
-      var gap = 8;
-      var rowW = colors.length * dot + (colors.length - 1) * gap;
-      var rowX = sys.width / 2 - rowW / 2;
-      var rowY = btnY - 40;
+      // 调色板紧贴拼图画板右侧竖排，选色与点格子的手指移动距离最短
+      var pal = park.palette || { x: sys.width / 2 - 13, y: park.field.y, w: 26, h: park.field.h };
+      var step = Math.min(30, Math.max(23, (pal.h - 12) / Math.max(1, colors.length)));
+      var stripH = dot + (colors.length - 1) * step;
+      var palY = pal.y + (pal.h - stripH) / 2;
+      var palX = pal.x + (pal.w - dot) / 2;
+      ctx.fillStyle = 'rgba(255,255,255,0.72)';
+      render.roundRect(ctx, pal.x + 1, palY - 8, Math.max(8, pal.w - 2), stripH + 16, 13);
+      ctx.fill();
       colors.forEach(function (c, i) {
-        var rect = { x: rowX + i * (dot + gap), y: rowY, w: dot, h: dot };
+        var rect = { x: palX, y: palY + i * step, w: dot, h: dot };
         ctx.beginPath();
         ctx.fillStyle = c.solid;
         ctx.arc(rect.x + dot / 2, rect.y + dot / 2, 9, 0, Math.PI * 2);
@@ -634,16 +662,14 @@ function draw(now) {
         render.drawButton(ctx, theme, adBtn, '看广告领3张贴纸', 'primary');
         buttons.push({ rect: adBtn, action: 'wall-ad' });
       }
-      var clearBtn = { x: 12, y: btnY, w: 58, h: 40 };
-      var saveBtn = { x: 76, y: btnY, w: 58, h: 40 };
-      var albumBtn = { x: 140, y: btnY, w: 70, h: 40 };
-      wallBtn = { x: sys.width - 92, y: btnY, w: 80, h: 40 };
-      if (sys.width < 360) {
-        clearBtn.w = 52;
-        saveBtn = { x: 68, y: btnY, w: 52, h: 40 };
-        albumBtn = { x: 124, y: btnY, w: 64, h: 40 };
-        wallBtn = { x: sys.width - 84, y: btnY, w: 72, h: 40 };
-      }
+      // 四个操作按钮等宽铺满一行，避免左侧挤成一团、中间留一大块空白
+      var actionPad = 12;
+      var actionGap = 8;
+      var actionW = (sys.width - actionPad * 2 - actionGap * 3) / 4;
+      var clearBtn = { x: actionPad, y: btnY, w: actionW, h: 40 };
+      var saveBtn = { x: actionPad + (actionW + actionGap), y: btnY, w: actionW, h: 40 };
+      var albumBtn = { x: actionPad + (actionW + actionGap) * 2, y: btnY, w: actionW, h: 40 };
+      wallBtn = { x: sys.width - actionPad - actionW, y: btnY, w: actionW, h: 40 };
       render.drawButton(ctx, theme, clearBtn, '清空', 'ghost');
       render.drawButton(ctx, theme, saveBtn, '收藏', park.placed.length ? 'primary' : 'ghost');
       render.drawButton(ctx, theme, albumBtn, '收藏册', 'ghost');
@@ -769,7 +795,14 @@ function onTap(x, y) {
     for (var k = 0; k < buttons.length; k++) {
       if (hit(buttons[k].rect, x, y)) {
         var a = buttons[k].action;
-        if (a === 'back') { screen = mode; return; }
+        if (a === 'back') {
+          screen = mode;
+          // 从失败弹窗经「关卡进度」返回时，自动重开当前关，避免停在失败状态
+          if (mode === 'play' && stageState && stageState.status !== 'playing') {
+            startStage(record.cleared);
+          }
+          return;
+        }
         if (a === 'endless') { startEndless(); return; }
         if (a === 'wall') { wallFromHome = false; saveWall(); startWall(); return; }
         if (a === 'wall-done') { leaveWall(); return; }
@@ -804,6 +837,21 @@ function onTap(x, y) {
       if (act === 'wall-color') {
         park.paintColor = buttons[b].colorId;
         saveWall();
+        return;
+      }
+      if (act === 'wall-shape') {
+        var shape = parkLogic.SHAPES[buttons[b].index];
+        if (!shape) return;
+        if (parkLogic.shapeUnlocked(park, shape)) {
+          park.selectedShape = shape.index;
+          saveWall();
+        } else {
+          skinTip = {
+            text: '还差 ' + (shape.need - park.stickers) + ' 张贴纸解锁「' + shape.name + '」',
+            born: now,
+            duration: 1800
+          };
+        }
         return;
       }
       if (act === 'wall-clear') { clearCurrentWall(); return; }

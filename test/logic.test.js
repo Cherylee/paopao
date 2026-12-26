@@ -101,6 +101,18 @@ test('stageDef：前16关各一种玩法，第17关循环+难度递增', functio
   assert.ok(s17.params.time <= config.stages[0].params.time, '时限递减');
 });
 
+test('stageScale.startLoop：难度起点前移，前几关即原100关左右难度', function () {
+  var startLoop = config.stageScale.startLoop || 0;
+  assert.ok(startLoop >= 1, '已启用难度起点前移');
+  var s1 = logic.stageDef(config, 0);
+  var s4 = logic.stageDef(config, 3);
+  assert.strictEqual(s1.loop, 0, '玩法轮次不变');
+  assert.deepStrictEqual(s1.params, logic.scaleParams(config.stages[0].params, startLoop, config.stageScale));
+  assert.deepStrictEqual(s4.params, logic.scaleParams(config.stages[3].params, startLoop, config.stageScale));
+  assert.ok(s1.params.minPop > config.stages[0].params.minPop, '第1关比原始第1关更难');
+  assert.ok(s1.brief.indexOf(String(s1.params.count)) >= 0, '关卡说明跟随新难度');
+});
+
 test('themeForStage：每关对应主题', function () {
   var s = logic.stageDef(config, 2);
   var t = logic.themeForStage(config, s);
@@ -169,29 +181,30 @@ test('precise 规则：限击数用完未达标判失败', function () {
 test('orderColor 规则：按顺序爆色推进', function () {
   var ss = logic.createStage(config, 6, FIELD, seededRng(1), 1000, false);
   var order = ss.stage.params.order;
-  ss.rule.onPop({ colorId: order[0], count: 3 }, 1100);
-  ss.rule.onPop({ colorId: order[1], count: 2 }, 1200);
+  var mb = ss.stage.params.minBurst;
+  ss.rule.onPop({ colorId: order[0], count: mb }, 1100);
+  ss.rule.onPop({ colorId: order[1], count: mb - 1 }, 1200);
   assert.ok(!ss.rule.checkWin(ss.game, 1200), '连爆不够不推进');
-  ss.rule.onPop({ colorId: order[1], count: 3 }, 1250);
-  ss.rule.onPop({ colorId: order[2], count: 4 }, 1300);
+  ss.rule.onPop({ colorId: order[1], count: mb }, 1250);
+  ss.rule.onPop({ colorId: order[2], count: mb + 1 }, 1300);
   assert.ok(!ss.rule.checkWin(ss.game, 1300), '一轮未完成');
-  ss.rule.onPop({ colorId: order[0], count: 3 }, 1350);
-  ss.rule.onPop({ colorId: order[1], count: 3 }, 1400);
-  ss.rule.onPop({ colorId: order[2], count: 4 }, 1450);
+  ss.rule.onPop({ colorId: order[0], count: mb }, 1350);
+  ss.rule.onPop({ colorId: order[1], count: mb }, 1400);
+  ss.rule.onPop({ colorId: order[2], count: mb + 1 }, 1450);
   assert.ok(ss.rule.checkWin(ss.game, 1450), '两轮完成通关');
   var ss2 = logic.createStage(config, 6, FIELD, seededRng(2), 1000, false);
-  ss2.rule.onPop({ colorId: order[0], count: 3 }, 1100);
+  ss2.rule.onPop({ colorId: order[0], count: mb }, 1100);
   ss2.rule.onPop({ colorId: order[2], count: 1 }, 1200);
   assert.ok(!ss2.rule.checkWin(ss2.game, 1200), '顺序错误重置进度');
   var ss3 = logic.createStage(config, 6, FIELD, seededRng(3), 1000, false);
-  ss3.rule.onPop({ colorId: order[0], count: 2 }, 1100);
+  ss3.rule.onPop({ colorId: order[0], count: mb - 1 }, 1100);
   ss3.rule.onPop({ colorId: order[2], count: 1 }, 1200);
-  ss3.rule.onPop({ colorId: order[0], count: 3 }, 1300);
-  ss3.rule.onPop({ colorId: order[1], count: 3 }, 1400);
-  ss3.rule.onPop({ colorId: order[2], count: 4 }, 1500);
-  ss3.rule.onPop({ colorId: order[0], count: 3 }, 1550);
-  ss3.rule.onPop({ colorId: order[1], count: 3 }, 1600);
-  ss3.rule.onPop({ colorId: order[2], count: 4 }, 1650);
+  ss3.rule.onPop({ colorId: order[0], count: mb }, 1300);
+  ss3.rule.onPop({ colorId: order[1], count: mb }, 1400);
+  ss3.rule.onPop({ colorId: order[2], count: mb + 1 }, 1500);
+  ss3.rule.onPop({ colorId: order[0], count: mb }, 1550);
+  ss3.rule.onPop({ colorId: order[1], count: mb }, 1600);
+  ss3.rule.onPop({ colorId: order[2], count: mb + 1 }, 1650);
   assert.ok(ss3.rule.checkWin(ss3.game, 1650), '点错后点回起始色可重新起步');
 });
 
@@ -243,20 +256,21 @@ test('avoidOrder 规则：按顺序推进，碰炸弹失败，点回起始色可
   var ss = logic.createStage(config, 11, FIELD, seededRng(5), 1000, false);
   assert.strictEqual(ss.stage.rule, 'avoidOrder');
   var order = ss.stage.params.order;
+  var mb = ss.stage.params.minBurst;
   assert.strictEqual(ss.rule.beforePop({ colorId: ss.stage.params.bomb }, 1100), 'fail', '碰炸弹失败');
   assert.strictEqual(ss.rule.beforePop({ colorId: order[0] }, 1100), null, '顺序色放行');
-  ss.rule.onPop({ colorId: order[0], count: 3 }, 1100);
-  ss.rule.onPop({ colorId: order[2], count: 2 }, 1200);
+  ss.rule.onPop({ colorId: order[0], count: mb }, 1100);
+  ss.rule.onPop({ colorId: order[2], count: mb - 1 }, 1200);
   assert.ok(!ss.rule.checkWin(ss.game, 1200), '顺序错误未通关');
-  ss.rule.onPop({ colorId: order[0], count: 3 }, 1300);
-  ss.rule.onPop({ colorId: order[1], count: 2 }, 1400);
+  ss.rule.onPop({ colorId: order[0], count: mb }, 1300);
+  ss.rule.onPop({ colorId: order[1], count: mb - 1 }, 1400);
   assert.ok(!ss.rule.checkWin(ss.game, 1400), '连爆不够不推进');
-  ss.rule.onPop({ colorId: order[1], count: 3 }, 1450);
-  ss.rule.onPop({ colorId: order[2], count: 4 }, 1500);
+  ss.rule.onPop({ colorId: order[1], count: mb }, 1450);
+  ss.rule.onPop({ colorId: order[2], count: mb + 1 }, 1500);
   assert.ok(!ss.rule.checkWin(ss.game, 1500), '一轮未完成');
-  ss.rule.onPop({ colorId: order[0], count: 3 }, 1550);
-  ss.rule.onPop({ colorId: order[1], count: 3 }, 1600);
-  ss.rule.onPop({ colorId: order[2], count: 4 }, 1650);
+  ss.rule.onPop({ colorId: order[0], count: mb }, 1550);
+  ss.rule.onPop({ colorId: order[1], count: mb }, 1600);
+  ss.rule.onPop({ colorId: order[2], count: mb + 1 }, 1650);
   assert.ok(ss.rule.checkWin(ss.game, 1650), '重来后按顺序完成通关');
 });
 
@@ -310,16 +324,17 @@ test('bigBubble：只有够大的目标色计数', function () {
   var ss = logic.createStage(config, 12, FIELD, seededRng(2), 1000, false);
   assert.strictEqual(ss.stage.rule, 'bigBubble');
   assert.ok(ss.rule.localPop, '只戳大泡只用局部连锁');
-  assert.strictEqual(ss.rule.beforePop({ colorId: 'red', r: 20 }, 1100), 'ignore', '小红泡点了不算');
-  assert.strictEqual(ss.rule.beforePop({ colorId: 'red', r: 36 }, 1100), null, '大红泡可以戳');
-  ss.rule.onPop({ colorId: 'red', count: 2, bubbles: [{ r: 20 }, { r: 36 }] }, 1100);
-  assert.strictEqual(ss.rule.hud().progress, '1/10');
+  var minR = ss.stage.params.minR;
+  assert.strictEqual(ss.rule.beforePop({ colorId: 'red', r: minR - 1 }, 1100), 'ignore', '小红泡点了不算');
+  assert.strictEqual(ss.rule.beforePop({ colorId: 'red', r: minR }, 1100), null, '大红泡可以戳');
+  ss.rule.onPop({ colorId: 'red', count: 2, bubbles: [{ r: minR - 1 }, { r: minR }] }, 1100);
+  assert.strictEqual(ss.rule.hud().progress, '1/' + ss.stage.params.count);
 });
 
 test('mustChain：落单失败，连爆计数', function () {
   var ss = logic.createStage(config, 13, FIELD, seededRng(2), 1000, false);
   assert.ok(ss.rule.localPop, '不许落单只用局部连锁');
-  ss.rule.onPop({ colorId: 'blue', count: 3 }, 1100);
+  ss.rule.onPop({ colorId: 'blue', count: ss.stage.params.minChain }, 1100);
   assert.ok(!ss.rule.checkFail());
   ss.rule.onPop({ colorId: 'red', count: 1 }, 1200);
   assert.ok(ss.rule.checkFail(), '点到落单失败');

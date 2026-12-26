@@ -6,6 +6,7 @@ var assert = require('assert');
 var path = require('path');
 var config = require('../src/config.js');
 var logic = require('../src/logic.js');
+var parkLogic = require('../src/park.js');
 
 var clock = 1700000000000;
 var realNow = Date.now;
@@ -115,12 +116,21 @@ assert.ok(game.getAudioStats().pop >= 1, '戳破响一声');
 clock += config.bubble.popAnimDuration + 20;
 game.step(clock, 16);
 
-// 戳目标色直到通关（clearColor 红色是主色，同色连爆累计达标）
+// 戳目标色直到通关（红色够一次连爆门槛就戳红，不够就戳别的促补泡，贴近真实玩家打法）
+var needPop = game.getStageState().stage.params.minPop || 1;
 var tries = 0;
-while (!game.getModal() && tries < 80) {
-  var red = findBubble('red');
-  if (red) { red.x = 120; red.y = 400; red.baseX = 120; tap(120, 400); }
-  else { var any = findBubble(); if (any) { any.x = 130; any.y = 400; any.baseX = 130; tap(130, 400); } }
+while (!game.getModal() && tries < 200) {
+  var reds = game.getGame().bubbles.filter(function (b) { return b.state === 'floating' && b.colorId === 'red'; });
+  if (reds.length >= needPop) {
+    var red = reds[0];
+    red.x = 120; red.y = 400; red.baseX = 120; tap(120, 400);
+  } else {
+    var others = game.getGame().bubbles.filter(function (b) { return b.state === 'floating' && b.colorId !== 'red'; });
+    if (others.length) {
+      var other = others[0];
+      other.x = 140; other.y = 400; other.baseX = 140; tap(140, 400);
+    }
+  }
   clock += config.bubble.popAnimDuration + 20; game.step(clock, 16);
   tries++;
 }
@@ -171,6 +181,8 @@ var fmodal = game.getModal();
 assert.ok(fmodal && fmodal.title === '差一点！', '限时到判失败弹窗');
 assert.ok(config.ads.enabled && config.ads.rewardedReviveId, '已填入激励视频广告位');
 assert.ok(fmodal.extra && fmodal.extra.action === 'revive', '失败弹窗出现看广告复活');
+assert.ok(fmodal.secondary && fmodal.secondary.action === 'stages', '失败弹窗保留关卡进度');
+assert.ok(!fmodal.primary, '失败弹窗不再出现重试按钮');
 tapModal('revive');
 clock += 20; game.step(clock, 16);
 assert.ok(!game.getModal(), '看完广告后关闭失败弹窗');
@@ -185,20 +197,25 @@ fmodal = game.getModal();
 assert.ok(fmodal && fmodal.title === '差一点！', '复活后再次失败');
 assert.ok(!fmodal.extra, '每关每次尝试只能复活一次');
 
-// 重试本关
-tapModal('retry');
+// 经「关卡进度」返回后自动重开本关（失败弹窗无重试按钮）
+tapModal('stages');
 clock += 20; game.step(clock, 16);
-assert.strictEqual(game.getScreen(), 'play', '重试回到闯关');
+assert.strictEqual(game.getScreen(), 'stages', '进入关卡进度');
+tapButton('back');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'play', '返回后回到闯关');
 assert.ok(!game.getModal(), '弹窗关闭');
+assert.strictEqual(game.getStageState().status, 'playing', '返回后自动重开当前关');
 
 // 泡泡乐园：通关到第5关后触发吹泡泡
 game.getRecord().cleared = 4; // 假设已通关4关
 game.startStage(4);
 clock += 200; game.step(clock, 16);
 var stage5 = game.getStageState();
-stage5.rule.onPop({ colorId: 'red', count: 9 }, clock);
-stage5.rule.onPop({ colorId: 'blue', count: 9 }, clock);
-stage5.rule.onPop({ colorId: 'green', count: 9 }, clock);
+var need5 = stage5.stage.params.minSize;
+for (var b5 = 0; b5 < stage5.stage.params.times; b5++) {
+  stage5.rule.onPop({ colorId: 'red', count: need5 }, clock);
+}
 clock += 20; game.step(clock, 16);
 waitModal(2500);
 var m5 = game.getModal();
@@ -235,6 +252,54 @@ var wallBacks = game.getButtons().filter(function (b) { return b.action === 'wal
 tap(wallBacks[wallBacks.length - 1].rect.x + 20, wallBacks[wallBacks.length - 1].rect.y + 16);
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getMode(), 'play', '底部返回游戏可回闯关');
+
+// 形状图鉴：贴纸只够拼一张时只解锁一张，其余显示锁住雏形
+var firstShape = parkLogic.SHAPES[0];
+var heartShape = parkLogic.SHAPES.filter(function (s) { return s.name === '爱心'; })[0];
+game.getRecord().stickers = firstShape.need;
+game.startWall();
+game.step(clock, 16);
+var shapeCards = game.getButtons().filter(function (b) { return b.action === 'wall-shape'; });
+assert.strictEqual(shapeCards.length, 11, '图鉴展示 11 种形状');
+var colorBtns = game.getButtons().filter(function (b) { return b.action === 'wall-color'; });
+assert.strictEqual(colorBtns.length, config.colors.length, '六个颜色圈都在');
+var pal = game.getPark().palette;
+assert.ok(pal && pal.w > 0, '画板旁有调色板区域');
+assert.ok(colorBtns.every(function (b) {
+  return b.rect.x >= pal.x - 1 && b.rect.x + b.rect.w <= pal.x + pal.w + 1
+    && b.rect.y >= pal.y - 1 && b.rect.y + b.rect.h <= pal.y + pal.h + 1;
+}), '颜色圈竖排在画板旁边，不再堆在屏幕底部');
+var wp = game.getPark();
+assert.ok(pal.x >= wp.board.x + wp.board.w, '调色板紧贴画板右侧');
+assert.ok(wp.sample.y >= wp.board.y + wp.board.h, '形状图鉴移到画板下方横向条带');
+assert.ok(wp.board.w >= 300, '拼图画板横向铺满，不再被图鉴挤窄');
+assert.ok(wp.grid.cell >= 28, '拼图格子明显变大');
+var bottomRects = ['wall-clear', 'wall-archive', 'wall-album'].map(function (a) {
+  return game.getButtons().filter(function (b) { return b.action === a; })[0].rect;
+});
+bottomRects.push(game.getButtons().filter(function (b) { return b.action === 'wall-done'; })
+  .map(function (b) { return b.rect; }).sort(function (a, b) { return b.y - a.y; })[0]);
+assert.ok(bottomRects.every(function (r) { return Math.abs(r.w - bottomRects[0].w) < 1; }), '底部四个操作按钮等宽');
+var byX = bottomRects.slice().sort(function (a, b) { return a.x - b.x; });
+for (var bi = 1; bi < byX.length; bi++) {
+  assert.ok(byX[bi].x >= byX[bi - 1].x + byX[bi - 1].w, '底部按钮不重叠');
+}
+var lockedHeart = shapeCards.filter(function (b) { return b.index === heartShape.index; })[0];
+tap(lockedHeart.rect.x + lockedHeart.rect.w / 2, lockedHeart.rect.y + lockedHeart.rect.h / 2);
+clock += 20; game.step(clock, 16);
+assert.notStrictEqual(game.getPark().selectedShape, heartShape.index, '贴纸不够时爱心不能解锁');
+var firstCard = game.getButtons().filter(function (b) { return b.action === 'wall-shape' && b.index === 0; })[0];
+tap(firstCard.rect.x + firstCard.rect.w / 2, firstCard.rect.y + firstCard.rect.h / 2);
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getPark().selectedShape, 0, '贴纸够时可选用' + firstShape.name);
+game.getRecord().stickers = heartShape.need;
+game.startWall();
+game.step(clock, 16);
+var unlockedHeart = game.getButtons().filter(function (b) { return b.action === 'wall-shape' && b.index === heartShape.index; })[0];
+tap(unlockedHeart.rect.x + unlockedHeart.rect.w / 2, unlockedHeart.rect.y + unlockedHeart.rect.h / 2);
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getPark().selectedShape, heartShape.index, '贴纸够时解锁爱心');
+
 game.getRecord().stickers = 0;
 game.startWall();
 game.step(clock, 16);

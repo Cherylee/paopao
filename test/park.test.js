@@ -195,4 +195,36 @@ test('贴纸墙：旧贴纸会归到格子上且不重叠', function () {
   assert.strictEqual(p.stickers, 3);
 });
 
+test('贴纸墙形状图鉴：11 种复杂图案，按贴纸数递增解锁', function () {
+  assert.strictEqual(park.SHAPES.length, 11, '共 11 种形状');
+  var heart = park.SHAPES.filter(function (s) { return s.name === '爱心'; })[0];
+  assert.ok(heart, '保留爱心图案');
+  assert.strictEqual(park.heartCells().length, heart.need);
+  for (var i = 1; i < park.SHAPES.length; i++) {
+    assert.ok(park.SHAPES[i].need > park.SHAPES[i - 1].need, '所需贴纸数递增');
+  }
+  assert.ok(park.SHAPES.every(function (s) { return s.cols === 10 && s.rows.length === 12 && s.need <= 120; }), '所有图案匹配 10×12 墙面');
+  var wl = park.wallLayout({ x: 0, y: 0, w: 390, h: 600 }, 10, 12);
+  assert.ok(wl.board.w >= 300, '拼图画板横向铺满，不再被图鉴挤窄');
+  assert.ok(wl.sample.y >= wl.board.y + wl.board.h && wl.sample.w >= 300, '形状图鉴为画板下方横向条带');
+  assert.ok(wl.palette.x >= wl.board.x + wl.board.w, '调色板仍紧贴画板右侧');
+  assert.ok(park.SHAPES[0].need >= 38, '形状图鉴 38 张起步');
+  assert.ok(park.SHAPES.some(function (s) { return s.name === '蘑菇'; }), '草莓已换成蘑菇');
+  assert.ok(!park.SHAPES.some(function (s) { return s.name === '草莓'; }), '不再保留草莓图案');
+  var first = park.SHAPES[0];
+  var p = park.createWall(field, { stickers: first.need }, config);
+  var unlocked = park.SHAPES.filter(function (s) { return park.shapeUnlocked(p, s); });
+  assert.strictEqual(unlocked.length, 1, '贴纸只够拼一张时只解锁一张');
+  assert.strictEqual(unlocked[0].name, first.name);
+  assert.strictEqual(park.currentShape(p).name, first.name);
+  assert.strictEqual(park.shapeUnlocked(p, heart), false, '爱心仍锁住');
+  p.stickers = park.SHAPES[1].need;
+  assert.strictEqual(park.SHAPES.filter(function (s) { return park.shapeUnlocked(p, s); }).length, 2, '贴纸够两张时解锁两张');
+  p.selectedShape = 1;
+  p.stickers = first.need;
+  assert.strictEqual(park.currentShape(p).name, first.name, '贴纸减少后自动切回已解锁形状');
+  p.stickers = 0;
+  assert.strictEqual(park.currentShape(p).name, '爱心', '全部锁住时展示爱心雏形');
+});
+
 console.log('\n' + pass + ' 项乐园测试通过');

@@ -11,6 +11,8 @@ module.exports = {
     surface: '#FFFFFF',
     primary: '#5AA9E6',
     primaryDark: '#3D82C4',
+    homeButtonTop: '#6AA9E6',
+    homeButtonBottom: '#4A7FD0',
     text: '#2D3A4A',
     textMuted: '#8B9AAB',
     star: '#F5A623',
@@ -145,25 +147,35 @@ module.exports = {
    * 字段用 theme 同名键，方便合成 activeTheme；泡泡六色不受影响，保证同色连爆可辨认。
    */
   themes: [
-      { name: '晨曦海蓝', backgroundTop: '#E3F0FB', backgroundBottom: '#F9EDF5', primary: '#5AA9E6', primaryDark: '#3D82C4', star: '#F5A623', surface: '#FFFFFF',
+      { name: '晨曦海蓝', backgroundTop: '#E3F0FB', backgroundBottom: '#F9EDF5', primary: '#5AA9E6', primaryDark: '#3D82C4',
+        homeButtonTop: '#6AA9E6', homeButtonBottom: '#4A7FD0', star: '#F5A623', surface: '#FFFFFF',
         spots: ['rgba(255,214,229,0.42)', 'rgba(196,232,255,0.44)', 'rgba(255,247,214,0.38)'] },
-      { name: '森林薄荷', backgroundTop: '#E4F3E8', backgroundBottom: '#F0F7EC', primary: '#4CAF7D', primaryDark: '#2F8B5E', star: '#E9A23B', surface: '#FBFDFB',
+      { name: '森林薄荷', backgroundTop: '#E4F3E8', backgroundBottom: '#F0F7EC', primary: '#4CAF7D', primaryDark: '#2F8B5E',
+        homeButtonTop: '#5DC391', homeButtonBottom: '#3B9A6C', star: '#E9A23B', surface: '#FBFDFB',
         spots: ['rgba(196,240,214,0.46)', 'rgba(214,244,230,0.42)', 'rgba(250,245,200,0.36)'] },
-      { name: '蜜桃暖阳', backgroundTop: '#FDEEE3', backgroundBottom: '#FBF0E8', primary: '#F09A5C', primaryDark: '#C96C34', star: '#E2872B', surface: '#FFFCFA',
+      { name: '蜜桃暖阳', backgroundTop: '#FDEEE3', backgroundBottom: '#FBF0E8', primary: '#F09A5C', primaryDark: '#C96C34',
+        homeButtonTop: '#F3A063', homeButtonBottom: '#DE7749', star: '#E2872B', surface: '#FFFCFA',
         spots: ['rgba(255,214,180,0.46)', 'rgba(255,232,206,0.42)', 'rgba(255,244,210,0.4)'] },
-      { name: '薰衣草梦', backgroundTop: '#EEE8FA', backgroundBottom: '#F6EFFA', primary: '#9B7BD8', primaryDark: '#6E4FB0', star: '#E8A93C', surface: '#FDFBFF',
+      { name: '薰衣草梦', backgroundTop: '#EEE8FA', backgroundBottom: '#F6EFFA', primary: '#9B7BD8', primaryDark: '#6E4FB0',
+        homeButtonTop: '#9B7BD8', homeButtonBottom: '#8258C9', star: '#E8A93C', surface: '#FDFBFF',
         spots: ['rgba(222,205,248,0.46)', 'rgba(240,220,250,0.42)', 'rgba(255,238,214,0.36)'] },
-      { name: '碧海青空', backgroundTop: '#E1F5F3', backgroundBottom: '#EAF6F2', primary: '#3FB9A8', primaryDark: '#248578', star: '#E7A93E', surface: '#FAFDFC',
+      { name: '碧海青空', backgroundTop: '#E1F5F3', backgroundBottom: '#EAF6F2', primary: '#3FB9A8', primaryDark: '#248578',
+        homeButtonTop: '#4CC6B4', homeButtonBottom: '#2D9E90', star: '#E7A93E', surface: '#FAFDFC',
         spots: ['rgba(196,240,236,0.46)', 'rgba(214,244,240,0.42)', 'rgba(226,246,255,0.38)'] },
-      { name: '樱花之恋', backgroundTop: '#FCE8F0', backgroundBottom: '#FBF0F5', primary: '#E87BA8', primaryDark: '#BE4E7E', star: '#D98FBF', surface: '#FFFBFD',
+      { name: '樱花之恋', backgroundTop: '#FCE8F0', backgroundBottom: '#FBF0F5', primary: '#E87BA8', primaryDark: '#BE4E7E',
+        homeButtonTop: '#EE86B0', homeButtonBottom: '#D45C8D', star: '#D98FBF', surface: '#FFFBFD',
         spots: ['rgba(255,214,231,0.48)', 'rgba(244,222,246,0.42)', 'rgba(255,242,214,0.36)'] },
-      { name: '天青云白', backgroundTop: '#E3F0FA', backgroundBottom: '#EAF4FB', primary: '#4A9FD4', primaryDark: '#2E78AC', star: '#F0B13C', surface: '#FCFDFE',
+      { name: '天青云白', backgroundTop: '#E3F0FA', backgroundBottom: '#EAF4FB', primary: '#4A9FD4', primaryDark: '#2E78AC',
+        homeButtonTop: '#5AACE0', homeButtonBottom: '#3785C0', star: '#F0B13C', surface: '#FCFDFE',
         spots: ['rgba(210,236,255,0.46)', 'rgba(226,244,250,0.42)', 'rgba(255,250,224,0.36)'] },
-      { name: '鎏金岁月', backgroundTop: '#FBF3E0', backgroundBottom: '#F9F0E4', primary: '#D6A437', primaryDark: '#A87C1E', star: '#E0952E', surface: '#FFFEFA',
+      { name: '鎏金岁月', backgroundTop: '#FBF3E0', backgroundBottom: '#F9F0E4', primary: '#D6A437', primaryDark: '#A87C1E',
+        homeButtonTop: '#E0B04A', homeButtonBottom: '#C48B2B', star: '#E0952E', surface: '#FFFEFA',
         spots: ['rgba(255,238,190,0.48)', 'rgba(255,226,196,0.42)', 'rgba(250,244,210,0.4)'] },
-      { name: '深海秘境', backgroundTop: '#E2EAF7', backgroundBottom: '#EDF1FA', primary: '#4A6FC4', primaryDark: '#2E4E9C', star: '#E3A93F', surface: '#FBFCFF',
+      { name: '深海秘境', backgroundTop: '#E2EAF7', backgroundBottom: '#EDF1FA', primary: '#4A6FC4', primaryDark: '#2E4E9C',
+        homeButtonTop: '#5B7FD0', homeButtonBottom: '#3B5DAE', star: '#E3A93F', surface: '#FBFCFF',
         spots: ['rgba(206,220,248,0.46)', 'rgba(220,228,250,0.42)', 'rgba(232,222,248,0.38)'] },
-      { name: '极光幻彩', backgroundTop: '#F0E8FA', backgroundBottom: '#FBE8F2', primary: '#8B5FC8', primaryDark: '#653FA0', star: '#E8A93C', surface: '#FDFBFF',
+      { name: '极光幻彩', backgroundTop: '#F0E8FA', backgroundBottom: '#FBE8F2', primary: '#8B5FC8', primaryDark: '#653FA0',
+        homeButtonTop: '#9568D2', homeButtonBottom: '#7549B8', star: '#E8A93C', surface: '#FDFBFF',
         spots: ['rgba(226,208,248,0.48)', 'rgba(255,214,236,0.44)', 'rgba(212,238,255,0.42)'] }
   ],
 
@@ -177,18 +189,20 @@ module.exports = {
    * 前 16 关编排：每关一种独特玩法，params.time 为秒。
    * 点一颗，屏幕上同色一起爆。快关要等目标够多再戳，顺序关走两轮。
    * 第 17 关起按 stages[(n-1)%16].rule 循环，难度递增。
+   * 难度起点由 stageScale.startLoop 前移，并按各玩法实际耗时调过目标与时限；玩法不变。
+   * 「大爆炸 / 顺序色 / 精准5击」本身已经偏紧，基础参数保持不动。
    * theme 是主题池索引，超出后循环使用。
    */
   stages: [
-    { rule: 'clearColor',   name: '色彩入门', theme: 0, brief: '等珊瑚红够多再戳，一次至少6个，凑满24个', params: { color: 'red', count: 24, minPop: 6, time: 70 } },
-    { rule: 'dualColor',    name: '双色挑战', theme: 1, brief: '珊瑚红和金黄分别凑满，两边分开算', params: { colors: [{ color: 'red', count: 10 }, { color: 'yellow', count: 10 }], time: 66 } },
-    { rule: 'chainTimes',   name: '连爆起步', theme: 2, brief: '完成5次同色连爆，每次至少连8个', params: { times: 5, minChain: 8, time: 65 } },
-    { rule: 'avoidColor',   name: '避雷指南', theme: 3, brief: '一次至少戳破7个才计数，凑满42个，紫色不能碰', params: { count: 42, minPop: 7, bomb: 'purple', time: 60 } },
+    { rule: 'clearColor',   name: '色彩入门', theme: 0, brief: '等珊瑚红够多再戳，一次至少6个，凑满60个', params: { color: 'red', count: 60, minPop: 6, time: 38 } },
+    { rule: 'dualColor',    name: '双色挑战', theme: 1, brief: '珊瑚红和金黄分别凑满，两边分开算', params: { colors: [{ color: 'red', count: 12 }, { color: 'yellow', count: 12 }], time: 52 } },
+    { rule: 'chainTimes',   name: '连爆起步', theme: 2, brief: '完成9次同色连爆，每次至少连8个', params: { times: 9, minChain: 8, time: 48 } },
+    { rule: 'avoidColor',   name: '避雷指南', theme: 3, brief: '一次至少戳破7个才计数，凑满78个，紫色不能碰', params: { count: 78, minPop: 7, bomb: 'purple', time: 44 } },
     { rule: 'bigChain',     name: '大爆炸',   theme: 4, brief: '制造3次大连爆，一次至少爆9个', params: { times: 3, minSize: 9, time: 60 } },
-    { rule: 'speed',        name: '极速时刻', theme: 5, brief: '限时戳破72个，同色连爆都算进去', params: { count: 72, time: 50 } },
+    { rule: 'speed',        name: '极速时刻', theme: 5, brief: '限时戳破162个，同色连爆都算进去', params: { count: 162, time: 38 } },
     { rule: 'orderColor',   name: '顺序色',   theme: 6, brief: '按红→黄→蓝走两轮，每次至少3个；点错清零，点红可重来', params: { order: ['red', 'yellow', 'blue'], minBurst: 3, laps: 2, time: 58 } },
-    { rule: 'clearScreen',  name: '清屏',     theme: 7, brief: '这关只爆挨着的同色，不补泡，清完屏幕', params: { time: 42 } },
-    { rule: 'triColor',     name: '三色盛宴', theme: 8, brief: '红、黄、蓝分别凑满10个', params: { colors: [{ color: 'red', count: 10 }, { color: 'yellow', count: 10 }, { color: 'blue', count: 10 }], time: 50 } },
+    { rule: 'clearScreen',  name: '清屏',     theme: 7, brief: '这关只爆挨着的同色，不补泡，清完屏幕', params: { time: 38 } },
+    { rule: 'triColor',     name: '三色盛宴', theme: 8, brief: '红、黄、蓝分别凑满12个', params: { colors: [{ color: 'red', count: 12 }, { color: 'yellow', count: 12 }, { color: 'blue', count: 12 }], time: 48 } },
     { rule: 'precise',      name: '精准5击',  theme: 9, brief: '只有5次机会，薄荷绿要凑满18个', params: { taps: 5, color: 'green', count: 18, time: 50 } },
     { rule: 'keepChain',    name: '连击不间断', theme: 0, brief: '撑满40秒，每8秒内必须再连爆至少3个', params: { window: 8, duration: 40, minChain: 3 } },
     { rule: 'avoidOrder',   name: '终极混搭', theme: 1, brief: '按红→黄→蓝走两轮，每次至少3个，紫色炸弹不能碰', params: { order: ['red', 'yellow', 'blue'], minBurst: 3, laps: 2, bomb: 'purple', time: 55 } },
@@ -230,11 +244,16 @@ module.exports = {
   /** 通关第 12 关解锁无尽模式（无限戳、用皮肤、随便玩） */
   endless: { unlockAt: 12 },
 
-  /** 第 13 关起难度递增：每循环一轮，目标数+countStep、时限-timeStep（不低于 timeFloor） */
-  stageScale: { countStep: 1, timeStep: 3, timeFloor: 30 },
+  /**
+   * 难度曲线：startLoop 把整体难度往前推 6 轮（96 关），玩法与顺序不变。
+   * 每轮：目标数 +countStep、时限 -timeStep（不低于 timeFloor），其余约束见 logic.scaleParams。
+   * 各玩法的基础目标/时限已在 stages 中按实测耗时调紧；想微调整体难度可改 startLoop
+   * （0=不前移，6=当前曲线，越大越难）或 timeFloor（时限下限，越小越紧）。
+   */
+  stageScale: { startLoop: 6, countStep: 1, timeStep: 3, timeFloor: 20 },
 
   storage: {
-    record: 'bubble_record_v2',    // { cleared, skin, relaxPopped }
+    record: 'bubble_record_v3',    // { cleared, skin, relaxPopped, stickers, wall, walls }；换 key 即清零重开
     legacy: 'bubble_record_v1'     // 旧累计分存档，仅用于迁移皮肤选择
   },
 

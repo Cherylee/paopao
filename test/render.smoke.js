@@ -2,8 +2,10 @@
  * 渲染层冒烟测试：假 ctx 跑一遍所有绘制函数，多分辨率不抛错。
  * node test/render.smoke.js
  */
+var assert = require('assert');
 var render = require('../src/render.js');
 var config = require('../src/config.js');
+var parkLogic = require('../src/park.js');
 
 var pass = 0;
 function ok(name) { pass++; console.log('  ok  ' + name); }
@@ -83,7 +85,15 @@ sizes.forEach(function (sz) {
   render.drawBurstPark(ctx, { cx: 160, cy: 320, minR: 28, maxR: 92, r: 70, holding: true, shake: 0.8, colorIndex: 0, popping: null }, theme, 1000, function () { return config.colors[4]; });
   render.drawPopPark(ctx, { bubbles: [{ x: 80, y: 240, r: 22, colorId: 'green' }] }, theme, 1000, function () { return config.colors[3]; });
   render.drawDragPark(ctx, { tx: 180, ty: 260, tr: 42, bx: 120, by: 420, br: 28, colorId: 'blue' }, theme, 1000, function () { return config.colors[2]; });
-  render.drawWall(ctx, { field: { x: 0, y: 180, w: w, h: 400 }, board: { x: 10, y: 184, w: w - 100, h: 380 }, sample: { x: w - 82, y: 184, w: 70, h: 160 }, grid: { cols: 10, rows: 12, cell: 22, x: 18, y: 200, w: 220, h: 264, r: 8 }, placed: [{ x: 80, y: 240, r: 8, colorId: 'red' }], viewAlbum: -1 }, theme, 1000, function (id) { return id === 'red' ? config.colors[1] : config.colors[0]; });
+  var wl = parkLogic.wallLayout({ x: 0, y: 180, w: w, h: 400 }, 10, 12);
+  var colorStub = function (id) { return id === 'red' ? config.colors[1] : config.colors[0]; };
+  var wallBase = { field: { x: 0, y: 180, w: w, h: 400 }, board: wl.board, palette: wl.palette, sample: wl.sample, grid: wl.grid };
+  render.drawWall(ctx, Object.assign({}, wallBase, { placed: [{ x: wl.grid.x + 20, y: wl.grid.y + 20, r: 8, colorId: 'red' }], viewAlbum: -1 }), theme, 1000, colorStub);
+  var guide = render.drawWall(ctx, Object.assign({}, wallBase, { placed: [], stickers: parkLogic.SHAPES[0].need, selectedShape: 0, viewAlbum: -1 }), theme, 1000, colorStub);
+  assert.strictEqual(guide.shapes.length, 11, '形状图鉴展示 11 种形状');
+  assert.strictEqual(guide.shapes.filter(function (card) { return card.unlocked; }).length, 1, '贴纸只够拼一张时只解锁一张');
+  assert.ok(guide.shapes.every(function (card) { return card.rect.y + card.rect.h <= wl.sample.y + wl.sample.h + 1; }), '形状卡片不超出图鉴条带');
+  assert.ok(wl.board.w >= wl.sample.h, '拼图画板横向铺满，图鉴为下方横条 ' + w);
   var albumWalls = [];
   for (var ai = 0; ai < 10; ai++) albumWalls.push([{ col: 2, row: 2, colorId: 'red' }]);
   var albumDraw = render.drawAlbum(ctx, { field: { x: 0, y: 180, w: w, h: 280 }, grid: { cols: 10, rows: 12 }, albumPage: 1, walls: albumWalls }, theme, 1000, function () { return config.colors[1]; });
@@ -104,13 +114,16 @@ sizes.forEach(function (sz) {
   }, 1000);
   render.drawModal(ctx, w, h, theme, {
     title: '差一点！', accent: theme.fail, lines: ['第4关 · 避雷指南'],
-    primary: { label: '重试', action: 'retry' }, secondary: null
+    primary: null, extra: null, secondary: { label: '关卡进度', action: 'stages' }
   }, 1000);
-  render.drawModal(ctx, w, h, theme, {
+  var failBtns = render.drawModal(ctx, w, h, theme, {
     title: '差一点！', accent: theme.fail, lines: ['第4关 · 避雷指南', '看完广告可继续本关'],
     extra: { label: '看广告复活', action: 'revive' },
-    primary: { label: '重试', action: 'retry' }, secondary: { label: '关卡进度', action: 'stages' }
+    primary: null, secondary: { label: '关卡进度', action: 'stages' }
   }, 1000);
+  assert.deepStrictEqual(failBtns.map(function (b) { return b.action; }), ['stages', 'revive'], '失败弹窗只有关卡进度与复活');
+  assert.strictEqual(failBtns[0].rect.y, failBtns[1].rect.y, '失败弹窗两个按钮并排');
+  assert.ok(failBtns[0].rect.x + failBtns[0].rect.w <= failBtns[1].rect.x, '失败弹窗两个按钮不重叠');
   ok('通关/失败弹窗 ' + w + 'x' + h);
 
   render.drawStages(ctx, w, h, theme, {
@@ -141,7 +154,9 @@ sizes.forEach(function (sz) {
   if (homeClaim.rect.y + homeClaim.rect.h > h || homePlay.rect.y + homePlay.rect.h > h) {
     throw new Error('首页按钮超出屏幕 ' + w);
   }
-  if (homeWall.rect.y + homeWall.rect.h > homePlay.rect.y) throw new Error('首页卡片和开始按钮重叠 ' + w);
+  if (homeWall.rect.y < homePlay.rect.y + homePlay.rect.h) throw new Error('首页卡片和开始按钮重叠 ' + w);
+  var playCenterRatio = (homePlay.rect.y + homePlay.rect.h / 2) / h;
+  if (playCenterRatio < 0.4 || playCenterRatio > 0.6) throw new Error('继续闯关按钮未居中 ' + w);
   var homeDone = render.drawHome(ctx, w, h, theme, {
     canClaim: false, reward: 3, dailyLine: '今日已领，连续 2 天',
     wallLine: '还没有形状，领了贴纸就能开始拼', stickerLine: '闯关点开礼物泡泡，还能再收集',
@@ -153,14 +168,57 @@ sizes.forEach(function (sz) {
   ok('打开首页 ' + w + 'x' + h);
 });
 
-// 全部皮肤主题下画一遍背景+HUD
+// 全部皮肤主题下画一遍背景+HUD，并验证首页主按钮跟随主题配色
 config.themes.forEach(function (skin) {
   var t = {};
   Object.keys(theme).forEach(function (k) { t[k] = theme[k]; });
   Object.keys(skin).forEach(function (k) { if (k !== 'name') t[k] = skin[k]; });
   render.drawBackground(ctx, 390, 844, t, 1000);
   render.drawHud(ctx, 390, t, stageHud, 20);
-  ok('主题「' + skin.name + '」背景+HUD');
+  var stops = [];
+  var capture = new Proxy({
+    fillStyle: '', strokeStyle: '', lineWidth: 1, lineJoin: '', lineCap: '',
+    globalAlpha: 1, font: '', textAlign: '', textBaseline: '',
+    createLinearGradient: function () {
+      return { addColorStop: function (p, c) { stops.push(c); } };
+    },
+    createRadialGradient: function () { return gradient; },
+    measureText: function (s) { return { width: String(s).length * 12 }; }
+  }, {
+    get: function (obj, prop) { if (prop in obj) return obj[prop]; return function () {}; },
+    set: function (obj, prop, value) { obj[prop] = value; return true; }
+  });
+  render.drawHome(capture, 390, 844, t, { playLabel: '继续第 1 关' }, 20, 0, null);
+  assert.ok(stops.indexOf(skin.homeButtonTop) >= 0 && stops.indexOf(skin.homeButtonBottom) >= 0,
+    '主题「' + skin.name + '」首页按钮未跟随主题配色');
+  ok('主题「' + skin.name + '」背景+HUD+首页按钮');
 });
+
+// 贴纸墙信息条：三栏数据、无空泛文案、无副标题行
+var menuObj = { left: 293, top: 48, right: 380, bottom: 80, width: 87, height: 32 };
+var wallLy = render.hudLayout(390, 47, menuObj, 'wall');
+var relaxLy = render.hudLayout(390, 47, menuObj, 'relax');
+assert.strictEqual(wallLy.panelH, 56, '贴纸墙信息条高度紧凑');
+assert.ok(wallLy.panelY < relaxLy.panelY, '贴纸墙去掉副标题行，画板区上移');
+var hudTexts = [];
+var hudCapture = new Proxy({
+  fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1, font: '', textAlign: '', textBaseline: '',
+  createLinearGradient: function () { return gradient; },
+  createRadialGradient: function () { return gradient; },
+  measureText: function (s) { return { width: String(s).length * 12 }; },
+  fillText: function (t) { hudTexts.push(String(t)); }
+}, {
+  get: function (obj, prop) { if (prop in obj) return obj[prop]; return function () {}; },
+  set: function (obj, prop, value) { obj[prop] = value; return true; }
+});
+render.drawHud(hudCapture, 390, theme, {
+  mode: 'wall',
+  wallStats: [{ label: '剩余贴纸', value: '3' }, { label: '当前形状', value: '爱心' }, { label: '拼贴进度', value: '0/40' }]
+}, 47, menuObj);
+assert.ok(['剩余贴纸', '当前形状', '拼贴进度', '3', '爱心', '0/40'].every(function (t) {
+  return hudTexts.indexOf(t) >= 0;
+}), '三栏数据齐全');
+assert.ok(hudTexts.indexOf('对照样例，自由拼形状') < 0, '不再显示空泛文案');
+ok('贴纸墙三栏信息条');
 
 console.log('\n渲染冒烟测试全部通过（' + pass + ' 项）');

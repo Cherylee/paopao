@@ -3,6 +3,7 @@
  * 柔和渐变背景、闯关 HUD（目标·进度·倒计时）、通关/失败弹窗、关卡一览、皮肤弹窗。
  * 所有坐标为逻辑像素，dpr 缩放由入口处理。
  */
+var parkLogic = require('./park.js');
 
 /** 大数字精简显示：满一万显示为「X万」 */
 function fmtScore(n) {
@@ -244,9 +245,10 @@ function hudLayout(width, safeTop, menuButton, mode) {
     btnY = Math.max(btnY, menuButton.bottom + 10, headerY + 28);
   }
   var btnH = 26;
-  var hasSub = mode === 'relax' || mode === 'park' || mode === 'wall';
+  // 贴纸墙不需要副标题说明行：信息条直接给数据，画板区上移、更高
+  var hasSub = mode === 'relax' || mode === 'park';
   var panelY = btnY + btnH + 10 + (hasSub ? 18 : 0);
-  var panelH = mode === 'stage' ? 148 : (mode === 'wall' ? 60 : 68);
+  var panelH = mode === 'stage' ? 148 : (mode === 'wall' ? 56 : 68);
   return {
     pad: pad,
     headerY: headerY,
@@ -369,8 +371,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
   ctx.fillStyle = theme.textMuted;
   ctx.font = '500 12px sans-serif';
   var sub = info.mode === 'relax' ? '放松戳，不计进度'
-    : (info.mode === 'park' ? (info.parkHint || '')
-      : (info.mode === 'wall' ? (info.wallHint || (wallTitleOnRow ? '选颜色后点格子拼形状' : '贴纸墙 · 选颜色拼形状')) : ''));
+    : (info.mode === 'park' ? (info.parkHint || '') : '');
   if (sub) {
     var subFitWall = fitText(ctx, sub, Math.max(80, width - pad * 2), 12, 10, '500');
     ctx.font = '500 ' + subFitWall.size + 'px sans-serif';
@@ -437,18 +438,29 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     ctx.font = '500 11px sans-serif';
     ctx.fillText(info.mode === 'park' ? (info.parkHintShort || info.parkHint || '轻松玩一会儿') : '放松解压中…', rx, ry + 24);
   } else if (info.mode === 'wall') {
-    ctx.textAlign = 'left';
-    ctx.fillStyle = theme.textMuted;
-    ctx.font = '400 11px sans-serif';
-    ctx.fillText(info.viewAlbum === -2 ? '收藏册' : (info.viewAlbum >= 0 ? '收藏' : '剩余贴纸'), pad + 16, panelY + 20);
-    ctx.fillStyle = theme.star;
-    ctx.font = '700 26px sans-serif';
-    ctx.fillText(info.viewAlbum === -2
-      ? String(info.albumCount || 0)
-      : (info.viewAlbum >= 0 ? ((info.viewAlbum + 1) + '/' + (info.albumCount || 1)) : String(info.stickers || 0)), pad + 16, panelY + 42);
-    ctx.fillStyle = theme.textMuted;
-    ctx.font = '500 11px sans-serif';
-    ctx.fillText(info.wallHintShort || (info.stickers ? '选颜色，点格子拼出形状' : (info.stickerAd ? '看广告可领3张贴纸' : '闯关时点开礼物泡泡可收集')), pad + 110, panelY + 40);
+    // 三栏数据条：左「剩余贴纸」、中「当前形状/收藏」、右「拼贴进度/当前页」，不写空泛文案
+    var stats = info.wallStats || [];
+    var colW = (panelW - 24) / Math.max(1, stats.length);
+    var statX = pad + 12;
+    stats.forEach(function (item, i) {
+      var cellX = statX + i * colW;
+      if (i > 0) {
+        ctx.strokeStyle = 'rgba(150,170,190,0.20)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cellX, panelY + 12);
+        ctx.lineTo(cellX, panelY + panelH - 12);
+        ctx.stroke();
+      }
+      ctx.textAlign = 'center';
+      ctx.fillStyle = theme.textMuted;
+      ctx.font = '400 10px sans-serif';
+      ctx.fillText(item.label, cellX + colW / 2, panelY + 16);
+      ctx.fillStyle = i === 0 ? theme.star : theme.text;
+      var statFit = fitText(ctx, item.value, colW - 10, 18, 11, '700');
+      ctx.font = '700 ' + statFit.size + 'px sans-serif';
+      ctx.fillText(statFit.text, cellX + colW / 2, panelY + 38);
+    });
   } else {
     // 闯关：倒计时 + 进度条 + 任务说明
     ctx.textAlign = 'left';
@@ -603,7 +615,7 @@ function drawQuote(ctx, width, height, theme, quote, now) {
 
 /**
  * 通用模态弹窗：通关 / 失败 / 解压结束 / 解锁无尽。
- * data = { title, lines:[], primary:{label,action}, secondary:{label,action}|null, accent }
+ * data = { title, lines:[], primary:{label,action}|null, secondary:{label,action}|null, extra:{label,action}|null, accent }
  * 返回按钮 rects：[{rect,action}, ...]
  */
 function drawModal(ctx, width, height, theme, data, now) {
@@ -615,7 +627,8 @@ function drawModal(ctx, width, height, theme, data, now) {
   var panelW = width * 0.84;
   var lines = data.lines || [];
   var lineH = 22;
-  var extraH = data.extra ? 48 : 0;
+  // 失败弹窗（无 primary）时「关卡进度 / 看广告复活」并排，不必额外撑高一行
+  var extraH = (data.extra && data.primary) ? 48 : 0;
   var panelH = 150 + lines.length * lineH + extraH;
   var x = (width - panelW) / 2;
   var y = (height - panelH) / 2;
@@ -639,13 +652,26 @@ function drawModal(ctx, width, height, theme, data, now) {
 
   var btns = [];
   var btnY = y + panelH - 52;
-  if (data.extra) {
+  var paired = !!(data.extra && !data.primary && data.secondary);
+  if (paired) {
+    // 失败弹窗：左「关卡进度」弱化描边，右「看广告复活」实心主按钮，并排一行
+    var gap = panelW * 0.04;
+    var pairW = panelW * 0.84;
+    var half = (pairW - gap) / 2;
+    var pairX = cx - pairW / 2;
+    var pairS = { x: pairX, y: btnY, w: half, h: 42 };
+    drawButton(ctx, theme, pairS, data.secondary.label, 'ghost');
+    btns.push({ rect: pairS, action: data.secondary.action });
+    var pairE = { x: pairX + half + gap, y: btnY, w: half, h: 42 };
+    drawButton(ctx, theme, pairE, data.extra.label, 'primary');
+    btns.push({ rect: pairE, action: data.extra.action });
+  } else if (data.extra) {
     var ew = panelW * 0.84;
     var eRect = { x: cx - ew / 2, y: btnY - 48, w: ew, h: 40 };
     drawButton(ctx, theme, eRect, data.extra.label, 'primary');
     btns.push({ rect: eRect, action: data.extra.action });
   }
-  if (data.secondary) {
+  if (data.secondary && data.primary) {
     var sw = panelW * 0.42;
     var sRect = { x: x + panelW * 0.06, y: btnY, w: sw, h: 40 };
     drawButton(ctx, theme, sRect, data.secondary.label, 'ghost');
@@ -655,109 +681,239 @@ function drawModal(ctx, width, height, theme, data, now) {
     drawButton(ctx, theme, pRect, data.primary.label, data.extra ? 'ghost' : 'primary');
     btns.push({ rect: pRect, action: data.primary.action });
   } else {
-    var bw = panelW * 0.6;
-    var bRect = { x: cx - bw / 2, y: btnY, w: bw, h: 42 };
-    drawButton(ctx, theme, bRect, data.primary.label, 'primary');
-    btns.push({ rect: bRect, action: data.primary.action });
+    var only = data.secondary || data.primary;
+    if (only && !paired) {
+      var bw = panelW * 0.6;
+      var bRect = { x: cx - bw / 2, y: btnY, w: bw, h: 42 };
+      drawButton(ctx, theme, bRect, only.label, data.extra ? 'ghost' : 'primary');
+      btns.push({ rect: bRect, action: only.action });
+    }
   }
 
   ctx.restore();
   return btns;
 }
 
+/** 一颗通透的高光装饰泡泡 */
+function drawGlossBubble(ctx, cx, cy, r, tint) {
+  if (r <= 0.5) return;
+  var g = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.34, r * 0.06, cx, cy, r);
+  g.addColorStop(0, 'rgba(255,255,255,0.72)');
+  g.addColorStop(0.45, tint);
+  g.addColorStop(1, 'rgba(255,255,255,0.04)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.62)';
+  ctx.lineWidth = Math.max(0.7, r * 0.045);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.34, cy - r * 0.36, Math.max(1, r * 0.16), 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** 首页背景上升泡泡（纯时间函数，无需状态；主按钮附近留白） */
+function drawHomeBubbles(ctx, width, height, now, focusY) {
+  var tints = [
+    'rgba(255,182,208,0.30)', 'rgba(150,210,250,0.30)', 'rgba(255,224,150,0.28)',
+    'rgba(166,234,206,0.28)', 'rgba(205,184,248,0.28)'
+  ];
+  var span = height + 120;
+  for (var i = 0; i < 16; i++) {
+    var r = 7 + (i * 7) % 19;
+    var speed = 0.012 + (i % 5) * 0.0035;
+    var base = (i * 83.7) % span;
+    var y = height + r + 30 - ((base + now * speed) % span);
+    var frac = (i * 0.371 + 0.11) % 1;
+    var x = width * frac + Math.sin(now * 0.0007 + i * 1.9) * (8 + (i % 3) * 6);
+    if (focusY && Math.abs(y - focusY) < 58 && x > width * 0.18 && x < width * 0.82) continue;
+    drawGlossBubble(ctx, x, y, r, tints[i % tints.length]);
+  }
+}
+
+/** 主按钮边缘浮动的小泡泡，盖在按钮上增强「可捏」氛围 */
+function drawHomeButtonBubbles(ctx, width, height, now, focusY) {
+  var tints = ['rgba(255,182,208,0.55)', 'rgba(150,210,250,0.55)', 'rgba(255,224,150,0.55)', 'rgba(205,184,248,0.55)'];
+  var accent = [
+    { fx: 0.08, fy: -0.56, r: 11, t: 0, p: 0 },
+    { fx: 0.92, fy: -0.42, r: 8,  t: 1, p: 1.8 },
+    { fx: 0.06, fy: 0.52,  r: 7,  t: 2, p: 3.1 },
+    { fx: 0.94, fy: 0.58,  r: 10, t: 3, p: 4.5 }
+  ];
+  accent.forEach(function (a) {
+    var ax = width * a.fx + Math.sin(now * 0.0014 + a.p) * 4;
+    var ay = focusY + a.fy * 62 + Math.cos(now * 0.0018 + a.p) * 5;
+    if (ay < 70 || ay > height - 30) return;
+    drawGlossBubble(ctx, ax, ay, a.r, tints[a.t]);
+  });
+}
+
+/** 首页居中主按钮：跟随当前主题配色的胶囊 + 轻微呼吸光晕 */
+function drawHomePrimary(ctx, theme, rect, label, now) {
+  var top = theme.homeButtonTop || theme.primary || '#6AA9E6';
+  var bottom = theme.homeButtonBottom || theme.primaryDark || top;
+  ctx.save();
+  var pulse = 0.5 + 0.5 * Math.sin(now * 0.0026);
+  ctx.globalAlpha = 0.12 + pulse * 0.08;
+  ctx.fillStyle = top;
+  roundRect(ctx, rect.x - 6, rect.y - 6, rect.w + 12, rect.h + 12, (rect.h + 12) / 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  var g = ctx.createLinearGradient(rect.x, rect.y, rect.x, rect.y + rect.h);
+  g.addColorStop(0, top);
+  g.addColorStop(1, bottom);
+  ctx.fillStyle = g;
+  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, rect.h / 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(rect.x + rect.h / 2, rect.y + 1.5);
+  ctx.lineTo(rect.x + rect.w - rect.h / 2, rect.y + 1.5);
+  ctx.stroke();
+
+  var fit = fitText(ctx, label, rect.w - 48, 19, 14, '700');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 ' + fit.size + 'px sans-serif';
+  ctx.fillText(fit.text, rect.x + rect.w / 2, rect.y + rect.h / 2 + 0.5);
+  ctx.restore();
+}
+
+/** 首页底部弱化小按钮 */
+function drawHomeMiniButton(ctx, theme, rect, label) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,255,255,0.86)';
+  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, rect.h / 2);
+  ctx.fill();
+  ctx.globalAlpha = 0.45;
+  ctx.strokeStyle = theme.primary;
+  ctx.lineWidth = 1;
+  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, rect.h / 2);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = theme.primaryDark || theme.primary;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 11px sans-serif';
+  ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
+  ctx.restore();
+}
+
 /**
- * 打开首页：今日贴纸、未完成形状、下一关。
+ * 打开首页：继续闯关按钮居中突出，今日贴纸/贴纸墙收在底部弱化显示。
  * info 来自 logic.homeStatus。返回按钮 [{rect, action}]。
  */
-function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButton) {
+function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButton, now) {
   var data = info || {};
+  var t = now || 0;
   var top = overlayTop(safeTop, menuButton);
   var pad = Math.max(16, width * 0.06);
   var bottom = height - (safeBottom || 0) - 14;
   var cardW = width - pad * 2;
-  var gap = height < 640 ? 10 : 14;
   var buttons = [];
 
   ctx.save();
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
   ctx.fillStyle = theme.text;
-  ctx.font = '700 26px sans-serif';
-  ctx.fillText('捏泡泡砰砰', width / 2, top + 28);
+  ctx.font = '700 24px sans-serif';
+  ctx.fillText('捏泡泡砰砰', width / 2, top + 26);
   ctx.fillStyle = theme.textMuted;
-  ctx.font = '500 13px sans-serif';
-  ctx.fillText('今天先领贴纸，再接着拼、接着闯', width / 2, top + 54);
+  ctx.font = '500 12px sans-serif';
+  ctx.fillText('今天先领贴纸，再接着拼、接着闯', width / 2, top + 52);
 
-  var y = top + 74;
-  var playH = 46;
-  var playY = bottom - playH;
-  var avail = playY - gap - y;
-  var dailyH = data.canClaim ? 118 : 86;
-  var wallH = 128;
-  var stageH = 72;
-  var need = dailyH + wallH + stageH + gap * 2;
-  if (need > avail) {
-    var scale = avail / need;
-    dailyH = Math.max(78, Math.floor(dailyH * scale));
-    wallH = Math.max(96, Math.floor(wallH * scale));
-    stageH = Math.max(60, Math.floor(stageH * scale));
+  var playH = Math.max(56, Math.min(68, Math.round(height * 0.082)));
+  var playW = Math.min(cardW, 340);
+  var playY = Math.round((top + bottom) / 2 - playH / 2);
+  var playCenterY = playY + playH / 2;
+
+  drawHomeBubbles(ctx, width, height, t, playCenterY);
+
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '600 12px sans-serif';
+  ctx.fillText(data.stageLine || '下一关', width / 2, playY - 52);
+  var stFit = fitText(ctx, data.stageName || '', playW - 40, 19, 14, '700');
+  ctx.fillStyle = theme.text;
+  ctx.font = '700 ' + stFit.size + 'px sans-serif';
+  ctx.fillText(stFit.text, width / 2, playY - 28);
+
+  var playRect = { x: (width - playW) / 2, y: playY, w: playW, h: playH };
+  drawHomePrimary(ctx, theme, playRect, data.playLabel || '开始闯关', t);
+  drawHomeButtonBubbles(ctx, width, height, t, playCenterY);
+  buttons.push({ rect: playRect, action: 'home-play' });
+
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '500 11px sans-serif';
+  ctx.fillText('轻点继续，接着捏泡泡', width / 2, playY + playH + 20);
+
+  var miniH = 28;
+  var row1H = data.canClaim ? 60 : 48;
+  var row2H = 70;
+  var panelY = Math.max(bottom - (row1H + row2H), playY + playH + 44);
+  var panelH = Math.max(84, bottom - panelY);
+  if (panelH < row1H + row2H) {
+    var k = panelH / (row1H + row2H);
+    row1H = Math.floor(row1H * k);
+    row2H = Math.floor(row2H * k);
   }
+  var panelBottom = panelY + row1H + row2H;
 
-  function card(h) {
-    ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    roundRect(ctx, pad, y, cardW, h, 18);
-    ctx.fill();
-  }
+  ctx.globalAlpha = 0.9;
+  ctx.fillStyle = 'rgba(255,255,255,0.72)';
+  roundRect(ctx, pad, panelY, cardW, panelBottom - panelY, 16);
+  ctx.fill();
+  ctx.globalAlpha = 1;
 
-  card(dailyH);
+  var ry = panelY;
   ctx.textAlign = 'left';
   ctx.fillStyle = theme.textMuted;
-  ctx.font = '600 12px sans-serif';
-  ctx.fillText('今日贴纸', pad + 16, y + 20);
+  ctx.font = '600 11px sans-serif';
+  ctx.fillText('今日贴纸', pad + 14, ry + 16);
+  var dailyFit = fitText(ctx, data.dailyLine || '', cardW - 120, 14, 11, '600');
   ctx.fillStyle = theme.text;
-  var dailyFit = fitText(ctx, data.dailyLine || '', cardW - 32, 16, 12, '700');
-  ctx.font = '700 ' + dailyFit.size + 'px sans-serif';
-  ctx.fillText(dailyFit.text, pad + 16, y + 46);
+  ctx.font = '600 ' + dailyFit.size + 'px sans-serif';
+  ctx.fillText(dailyFit.text, pad + 14, ry + Math.min(36, row1H - 12));
   if (data.canClaim) {
-    var claimRect = { x: pad + 16, y: y + dailyH - 50, w: cardW - 32, h: 36 };
-    drawButton(ctx, theme, claimRect, '领取 ' + (data.reward || 3) + ' 张贴纸', 'primary');
+    var claimRect = { x: pad + cardW - 92, y: ry + Math.max(6, (row1H - miniH) / 2), w: 78, h: miniH };
+    drawHomeMiniButton(ctx, theme, claimRect, '领 ' + (data.reward || 3) + ' 张');
     buttons.push({ rect: claimRect, action: 'home-claim' });
   } else {
+    ctx.textAlign = 'right';
     ctx.fillStyle = theme.success;
-    ctx.font = '500 12px sans-serif';
-    ctx.fillText('明天再来，还能再领', pad + 16, y + dailyH - 22);
+    ctx.font = '500 11px sans-serif';
+    ctx.fillText('明天再来', pad + cardW - 14, ry + row1H / 2);
   }
-  y += dailyH + gap;
+  ctx.strokeStyle = 'rgba(150,160,180,0.16)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad + 14, ry + row1H);
+  ctx.lineTo(pad + cardW - 14, ry + row1H);
+  ctx.stroke();
 
-  card(wallH);
+  ry = panelY + row1H;
+  ctx.textAlign = 'left';
   ctx.fillStyle = theme.textMuted;
-  ctx.font = '600 12px sans-serif';
-  ctx.fillText('贴纸墙', pad + 16, y + 20);
+  ctx.font = '600 11px sans-serif';
+  ctx.fillText('贴纸墙', pad + 14, ry + 15);
+  var wallFit = fitText(ctx, data.wallLine || '', cardW - 120, 13, 10, '600');
   ctx.fillStyle = theme.text;
-  var wallFit = fitText(ctx, data.wallLine || '', cardW - 32, 15, 12, '600');
   ctx.font = '600 ' + wallFit.size + 'px sans-serif';
-  ctx.fillText(wallFit.text, pad + 16, y + 44);
-  ctx.fillStyle = theme.textMuted;
-  var stickerFit = fitText(ctx, data.stickerLine || '', cardW - 32, 13, 11, '500');
-  ctx.font = '500 ' + stickerFit.size + 'px sans-serif';
-  ctx.fillText(stickerFit.text, pad + 16, y + 66);
-  var wallRect = { x: pad + 16, y: y + wallH - 48, w: cardW - 32, h: 34 };
-  drawButton(ctx, theme, wallRect, '去拼形状', 'ghost');
+  ctx.fillText(wallFit.text, pad + 14, ry + Math.min(33, row2H * 0.48));
+  if (row2H >= 60) {
+    var stickerFit = fitText(ctx, data.stickerLine || '', cardW - 120, 11, 10, '500');
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = '500 ' + stickerFit.size + 'px sans-serif';
+    ctx.fillText(stickerFit.text, pad + 14, ry + 52);
+  }
+  var wallRect = { x: pad + cardW - 92, y: ry + Math.max(6, (row2H - miniH) / 2), w: 78, h: miniH };
+  drawHomeMiniButton(ctx, theme, wallRect, '去拼形状');
   buttons.push({ rect: wallRect, action: 'home-wall' });
-  y += wallH + gap;
-
-  card(stageH);
-  ctx.fillStyle = theme.textMuted;
-  ctx.font = '600 12px sans-serif';
-  ctx.fillText(data.stageLine || '下一关', pad + 16, y + 22);
-  ctx.fillStyle = theme.text;
-  var stageFit = fitText(ctx, data.stageName || '', cardW - 32, 16, 12, '700');
-  ctx.font = '700 ' + stageFit.size + 'px sans-serif';
-  ctx.fillText(stageFit.text, pad + 16, y + 48);
-
-  var playRect = { x: pad, y: playY, w: cardW, h: playH };
-  drawButton(ctx, theme, playRect, data.playLabel || '开始闯关', data.canClaim ? 'ghost' : 'primary');
-  buttons.push({ rect: playRect, action: 'home-play' });
 
   ctx.restore();
   return { buttons: buttons };
@@ -1062,68 +1218,174 @@ function drawDragPark(ctx, park, theme, now, colorOf) {
   }, theme, now, 260);
 }
 
-function drawWallBoard(ctx, board) {
-  ctx.fillStyle = 'rgba(255,255,255,0.78)';
+function drawWallBoard(ctx, board, theme) {
+  var g = ctx.createLinearGradient(board.x, board.y, board.x, board.y + board.h);
+  g.addColorStop(0, 'rgba(255,255,255,0.94)');
+  g.addColorStop(1, 'rgba(255,255,255,0.72)');
+  ctx.fillStyle = g;
   roundRect(ctx, board.x, board.y, board.w, board.h, 18);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(90,169,230,0.18)';
+  ctx.globalAlpha = 0.22;
+  ctx.strokeStyle = theme.primary;
   ctx.lineWidth = 1.5;
   roundRect(ctx, board.x, board.y, board.w, board.h, 18);
   ctx.stroke();
+  ctx.globalAlpha = 1;
 }
 
-function drawHeartSample(ctx, sample, theme, now, colorOf) {
-  if (!sample) return;
-  ctx.save();
-  ctx.fillStyle = 'rgba(255,255,255,0.86)';
-  roundRect(ctx, sample.x, sample.y, sample.w, sample.h, 16);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,143,179,0.35)';
-  ctx.lineWidth = 1.4;
-  roundRect(ctx, sample.x, sample.y, sample.w, sample.h, 16);
-  ctx.stroke();
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = theme.primaryDark;
-  ctx.font = '600 11px sans-serif';
-  ctx.fillText('爱心样例', sample.x + sample.w / 2, sample.y + 16);
-
-  var rows = [
-    '..XX.XX..',
-    '.XXXXXXX.',
-    'XXXXXXXXX',
-    'XXXXXXXXX',
-    '.XXXXXXX.',
-    '..XXXXX..',
-    '...XXX...',
-    '....X....'
-  ];
-  var cols = 9;
-  var top = sample.y + 28;
-  var availW = sample.w - 12;
-  var availH = sample.h - 52;
-  var cell = Math.min(availW / cols, availH / rows.length);
-  var gridW = cell * cols;
-  var gridH = cell * rows.length;
-  var ox = sample.x + (sample.w - gridW) / 2;
-  var oy = top + Math.max(0, (availH - gridH) / 2);
-  var heart = colorOf('red') || {};
-  ctx.fillStyle = heart.solid || '#FF6B6B';
-  for (var r = 0; r < rows.length; r++) {
-    for (var c = 0; c < cols; c++) {
-      if (rows[r].charAt(c) !== 'X') continue;
+/**
+ * 形状网格：与墙面 10×12 一一对应。形状外格子用冷色底块形成对比，
+ * 形状内 'X' 为彩色泡泡、'o' 为白色点缀；锁住时只画灰色空心雏形。
+ * crop=true 时按图案实际占用范围裁切（缩略图用），否则画完整 10×12 网格（大图对照用）。
+ */
+function drawShapeDots(ctx, shape, box, solid, locked, crop, guide) {
+  var allRows = shape.rows || [];
+  var totalR = allRows.length;
+  var totalC = shape.cols || (allRows[0] ? allRows[0].length : 10);
+  var b = crop && shape.bounds ? shape.bounds : { minR: 0, maxR: totalR - 1, minC: 0, maxC: totalC - 1 };
+  var rows = b.maxR - b.minR + 1;
+  var cols = b.maxC - b.minC + 1;
+  var cell = Math.min(box.w / cols, box.h / rows);
+  var ox = box.x + (box.w - cell * cols) / 2;
+  var oy = box.y + (box.h - cell * rows) / 2;
+  var dotR = Math.max(1.0, cell * 0.38);
+  var gap = Math.max(0.4, cell * 0.06);
+  for (var r = b.minR; r <= b.maxR; r++) {
+    for (var c = b.minC; c <= b.maxC; c++) {
+      var ch = allRows[r] ? allRows[r].charAt(c) : '.';
+      var px = ox + (c - b.minC) * cell + cell / 2;
+      var py = oy + (r - b.minR) * cell + cell / 2;
+      if (ch !== 'X' && ch !== 'o') {
+        // 形状外的对比底色：冷灰蓝小方格，和彩色泡泡形成明显反差，方便逐格对照
+        // guide 模式用于铺在画板上的目标提示，底色略深，才看得清轮廓边界
+        ctx.fillStyle = locked ? 'rgba(139,154,171,0.10)'
+          : (guide ? 'rgba(45,74,110,0.30)' : 'rgba(45,74,110,0.16)');
+        roundRect(ctx, px - cell / 2 + gap, py - cell / 2 + gap, cell - gap * 2, cell - gap * 2, Math.max(0.6, cell * 0.18));
+        ctx.fill();
+        continue;
+      }
       ctx.beginPath();
-      ctx.arc(ox + c * cell + cell / 2, oy + r * cell + cell / 2, Math.max(2.2, cell * 0.38), 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(px, py, dotR, 0, Math.PI * 2);
+      if (locked) {
+        ctx.fillStyle = 'rgba(139,154,171,0.10)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(139,154,171,0.72)';
+        ctx.lineWidth = Math.max(0.7, cell * 0.09);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = ch === 'o' ? 'rgba(255,255,255,0.92)' : (solid || '#FF6B6B');
+        ctx.fill();
+        if (cell >= 7) {
+          ctx.beginPath();
+          ctx.arc(px - dotR * 0.28, py - dotR * 0.3, Math.max(0.8, dotR * 0.22), 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255,255,255,0.45)';
+          ctx.fill();
+        }
+      }
     }
   }
-  ctx.fillStyle = theme.textMuted;
-  ctx.font = '500 10px sans-serif';
-  ctx.fillText('可照着拼', sample.x + sample.w / 2, sample.y + sample.h - 14);
+}
+
+function drawLockIcon(ctx, x, y, size, color) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.arc(x, y - 1.5, size * 0.28, Math.PI, 0);
+  ctx.stroke();
+  roundRect(ctx, x - size * 0.36, y - 1.5, size * 0.72, size * 0.55, 2);
+  ctx.fill();
   ctx.restore();
 }
 
-/** 贴纸墙：细格子画板 + 旁边爱心样例 */
+/** 贴纸墙形状图鉴：底部横向条带。左侧当前形状大图，右侧 2×6 卡片可点选 */
+function drawShapeGuide(ctx, park, sample, theme, now, colorOf) {
+  if (!sample || !sample.w || sample.h < 60) return [];
+  var shapes = parkLogic.SHAPES || [];
+  var solid = (colorOf('red') || {}).solid || '#FF6B6B';
+  var stickers = (park && park.stickers) || 0;
+  var cur = parkLogic.currentShape(park);
+  var btns = [];
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  roundRect(ctx, sample.x, sample.y, sample.w, sample.h, 16);
+  ctx.fill();
+  ctx.globalAlpha = 0.3;
+  ctx.strokeStyle = theme.primary;
+  ctx.lineWidth = 1.4;
+  roundRect(ctx, sample.x, sample.y, sample.w, sample.h, 16);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  var pad = 8;
+  var infoW = Math.min(100, Math.max(70, sample.w * 0.26));
+  var infoX = sample.x + pad;
+  ctx.fillStyle = theme.primaryDark;
+  ctx.font = '600 11px sans-serif';
+  ctx.fillText('形状图鉴', infoX + infoW / 2, sample.y + 14);
+  if (cur) {
+    var bigBox = { x: infoX + 2, y: sample.y + 24, w: infoW - 4, h: Math.max(30, sample.h - 46) };
+    var curLocked = !parkLogic.shapeUnlocked(park, cur);
+    drawShapeDots(ctx, cur, bigBox, solid, curLocked, true);
+    if (curLocked) drawLockIcon(ctx, bigBox.x + bigBox.w - 8, bigBox.y + 8, 11, theme.textMuted);
+    ctx.fillStyle = curLocked ? theme.textMuted : theme.text;
+    ctx.font = '600 10px sans-serif';
+    ctx.fillText(cur.name + (curLocked ? ' 还差' + (cur.need - stickers) + '张' : ' 需' + cur.need + '张'),
+      infoX + infoW / 2, sample.y + sample.h - 11);
+  }
+
+  var listX = infoX + infoW + 6;
+  var listW = sample.w - pad * 2 - infoW - 6;
+  var cardCols = 6;
+  var cardGap = 4;
+  var cardW = (listW - cardGap * (cardCols - 1)) / cardCols;
+  var cardH = (sample.h - pad * 2 - cardGap) / 2;
+  if (cardW < 18 || cardH < 26) {
+    ctx.restore();
+    return btns;
+  }
+  for (var i = 0; i < shapes.length; i++) {
+    var sh = shapes[i];
+    var unlocked = parkLogic.shapeUnlocked(park, sh);
+    var cx = listX + (i % cardCols) * (cardW + cardGap);
+    var cy = sample.y + pad + Math.floor(i / cardCols) * (cardH + cardGap);
+    var rect = { x: cx, y: cy, w: cardW, h: cardH };
+    var selected = cur && cur.index === i;
+    ctx.fillStyle = selected ? 'rgba(255,255,255,0.95)' : (unlocked ? 'rgba(255,255,255,0.72)' : 'rgba(236,241,247,0.65)');
+    roundRect(ctx, cx, cy, cardW, cardH, 6);
+    ctx.fill();
+    ctx.globalAlpha = selected ? 0.85 : 0.3;
+    ctx.strokeStyle = selected ? theme.primary : theme.textMuted;
+    ctx.lineWidth = selected ? 1.6 : 1;
+    roundRect(ctx, cx, cy, cardW, cardH, 6);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    var thumb = { x: cx + 3, y: cy + 3, w: cardW - 6, h: Math.max(12, cardH - 17) };
+    drawShapeDots(ctx, sh, thumb, solid, !unlocked, true);
+    // 所需贴纸数放在缩略图右上角小角标，不挤占名称行
+    ctx.fillStyle = unlocked ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.7)';
+    roundRect(ctx, thumb.x + thumb.w - 16, thumb.y + 1, 15, 11, 4);
+    ctx.fill();
+    ctx.fillStyle = unlocked ? theme.primaryDark : theme.textMuted;
+    ctx.font = '600 8px sans-serif';
+    ctx.fillText(String(sh.need), thumb.x + thumb.w - 8.5, thumb.y + 6.5);
+    var lineY = cy + cardH - 8;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = unlocked ? theme.text : theme.textMuted;
+    ctx.font = (cardW < 34 ? '500 8px sans-serif' : '500 9px sans-serif');
+    ctx.fillText(sh.name, cx + 4, lineY);
+    if (!unlocked) drawLockIcon(ctx, cx + cardW - 8, lineY, 8, theme.textMuted);
+    ctx.textAlign = 'center';
+    btns.push({ rect: rect, index: i, unlocked: unlocked });
+  }
+  ctx.restore();
+  return btns;
+}
+
+/** 贴纸墙：细格子画板 + 旁边形状图鉴（返回可点击的形状卡片） */
 function drawWall(ctx, park, theme, now, colorOf) {
   if (!park) return;
   var field = park.field;
@@ -1135,18 +1397,31 @@ function drawWall(ctx, park, theme, now, colorOf) {
     h: Math.max(160, field.h - 12)
   };
   ctx.save();
-  drawWallBoard(ctx, board);
+  drawWallBoard(ctx, board, theme);
   if (grid) {
     var slotR = Math.max(2.2, grid.cell * 0.22);
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = theme.primary;
     for (var r = 0; r < grid.rows; r++) {
       for (var c = 0; c < grid.cols; c++) {
         var cx = grid.x + c * grid.cell + grid.cell / 2;
         var cy = grid.y + r * grid.cell + grid.cell / 2;
         ctx.beginPath();
-        ctx.fillStyle = 'rgba(90,169,230,0.12)';
         ctx.arc(cx, cy, slotR, 0, Math.PI * 2);
         ctx.fill();
       }
+    }
+    ctx.globalAlpha = 1;
+  }
+  // 已解锁的当前形状作为浅色目标直接铺在画板网格上，拼的时候逐格对照，不用回头看图鉴
+  if (park.viewAlbum === -1 && grid && park.selectedShape !== undefined) {
+    var target = parkLogic.currentShape(park);
+    if (target && parkLogic.shapeUnlocked(park, target)) {
+      ctx.save();
+      ctx.globalAlpha = 0.42;
+      drawShapeDots(ctx, target, { x: grid.x, y: grid.y, w: grid.w, h: grid.h },
+        (colorOf('red') || {}).solid || '#FF6B6B', false, false, true);
+      ctx.restore();
     }
   }
   ctx.restore();
@@ -1156,7 +1431,9 @@ function drawWall(ctx, park, theme, now, colorOf) {
       color: colorOf(b.colorId)
     }, theme, now, 260);
   });
-  if (park.sample && park.sample.w && park.viewAlbum === -1) drawHeartSample(ctx, park.sample, theme, now, colorOf);
+  var shapeBtns = (park.sample && park.sample.w && park.viewAlbum === -1)
+    ? drawShapeGuide(ctx, park, park.sample, theme, now, colorOf) : [];
+  return { shapes: shapeBtns };
 }
 
 function albumPageSize(field) {

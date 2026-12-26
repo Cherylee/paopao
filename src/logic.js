@@ -622,7 +622,10 @@ function stageDef(config, cleared) {
   var idx = cleared % stages.length;
   var base = stages[idx];
   var loop = Math.floor(cleared / stages.length);
-  var params = scaleParams(base.params, loop, config.stageScale);
+  // 难度起点前移：玩法轮次 loop 不变，缩放时叠加 startLoop（0=原始难度曲线）
+  var scale = config.stageScale || {};
+  var startLoop = Math.max(0, Math.round(Number(scale.startLoop) || 0));
+  var params = scaleParams(base.params, loop + startLoop, scale);
   var stage = { rule: base.rule, name: base.name, theme: base.theme, brief: base.brief, params: params, level: cleared + 1, loop: loop };
   stage.brief = describeStage(config, stage);
   return stage;
@@ -683,7 +686,7 @@ function roundStages(config, cleared) {
   });
 }
 
-/** 第 13 关起难度递增：目标加码、时限收紧，精准击和连击窗口也会跟着变 */
+/** 难度缩放：按累计轮数加码目标、收紧时限，精准击和连击窗口也会跟着变；起点由 stageScale.startLoop 决定 */
 function scaleParams(params, loop, scale) {
   if (!loop || !scale) return params;
   var p = JSON.parse(JSON.stringify(params));

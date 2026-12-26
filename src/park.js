@@ -160,42 +160,161 @@ function updateDrag(park, now) {
 }
 
 var HEART_ROWS = [
-  '..XX.XX..',
-  '.XXXXXXX.',
-  'XXXXXXXXX',
-  'XXXXXXXXX',
-  '.XXXXXXX.',
-  '..XXXXX..',
-  '...XXX...',
-  '....X....'
+  '..........',
+  '..XX..XX..',
+  '.XXoXXoXX.',
+  '.XXXXXXXX.',
+  '.XXXXXXXX.',
+  '..XXXXXX..',
+  '...XXXX...',
+  '....XX....',
+  '..........',
+  '..........',
+  '..........',
+  '..........'
 ];
 
-function heartCells() {
+/**
+ * 贴纸墙形状图鉴：11 种 10×12 轮廓清晰的形象图案，与墙面格子一一对应。
+ * 'X' 主色、'o' 点缀色（都算贴纸）、'.' 为形状外区域（渲染时用对比底色）。
+ * 留白多、轮廓分明，避免实心糊成一团；按所需贴纸数递增排列。
+ */
+var SHAPE_DEFS = [
+  { name: '火箭', rows: [
+    '....XX....', '...XXXX...', '...XooX...',
+    '..XXXXXX..', '..XXXXXX..', '..XXXXXX..',
+    '...XXXX...', '..XX..XX..', '.X......X.',
+    '..........', '..........', '..........'
+  ] },
+  { name: '爱心', rows: HEART_ROWS },
+  { name: '蝴蝶结', rows: [
+    '..........', '.XXXX.XXXX', '.XXoXXoXX.',
+    '..XXXXXX..', '...XXXX...', '..XXXXXX..',
+    '.XXXX.XXXX', '...X..X...', '..........',
+    '..........', '..........', '..........'
+  ] },
+  { name: '钻石', rows: [
+    '..........', '..XXXXXX..', '.XXXXXXXX.',
+    'XXXXXXXXXX', '.XXXXXXXX.', '..XXXXXX..',
+    '...XXXX...', '....XX....', '..........',
+    '..........', '..........', '..........'
+  ] },
+  { name: '四叶草', rows: [
+    '..........', '.XXX..XXX.', 'XXXX..XXXX',
+    '.XXX..XXX.', '...XXXX...', '.XXX..XXX.',
+    'XXXX..XXXX', '.XXX..XXX.', '....XX....',
+    '....XX....', '..........', '..........'
+  ] },
+  { name: '皇冠', rows: [
+    '..........', '.X..X..X..', '.XX.XX.XX.',
+    '.XXXXXXXX.', '.XXXXXXXX.', '.XXXXXXXX.',
+    '.XXoXXoXX.', '.XXXXXXXX.', '..........',
+    '..........', '..........', '..........'
+  ] },
+  { name: '兔子', rows: [
+    '..XX..XX..', '..XX..XX..', '..XX..XX..',
+    '..XXXXXX..', '.XXXXXXXX.', '.XXoXXoXX.',
+    '.XXXXXXXX.', '..X.oo.X..', '..XXXXXX..',
+    '...XXXX...', '..........', '..........'
+  ] },
+  { name: '蝴蝶', rows: [
+    '..........', 'X........X', 'XXXX..XXXX',
+    'XXoXXXXoXX', 'XXXXXXXXXX', 'XXXXXXXXXX',
+    '.XXXXXXXX.', '..XXXXXX..', '...X..X...',
+    '..XX..XX..', '..........', '..........'
+  ] },
+  { name: '蘑菇', rows: [
+    '..........', '...XXXX...', '.XXXXXXXX.',
+    'XXXoXXoXXX', 'XXXXXXXXXX', '.XXXXXXXX.',
+    '..XXXXXX..', '...XooX...', '...XXXX...',
+    '...XXXX...', '..XXXXXX..', '..........'
+  ] },
+  { name: '猫咪', rows: [
+    '.XX....XX.', '.XXX..XXX.', 'XXXXXXXXXX',
+    'XXoXXXXoXX', 'XXXXXXXXXX', 'XXX.oo.XXX',
+    '.XXXXXXXX.', '..XXXXXX..', '...XXXX...',
+    '..........', '..........', '..........'
+  ] },
+  { name: '小熊', rows: [
+    '..........', '..XX..XX..', '.XXXXXXXX.',
+    '.XXXXXXXX.', '.XXoXXoXX.', '.XXXXXXXX.',
+    '..XXXXXX..', '...XXXX...', '..XXXXXX..',
+    '.XXXXXXXX.', '.XXXXXXXX.', '..XXXXXX..'
+  ] }
+];
+
+function rowsToCells(rows) {
   var cells = [];
-  for (var r = 0; r < HEART_ROWS.length; r++) {
-    var line = HEART_ROWS[r];
+  for (var r = 0; r < rows.length; r++) {
+    var line = rows[r];
     for (var c = 0; c < line.length; c++) {
-      if (line.charAt(c) === 'X') cells.push({ col: c, row: r });
+      var ch = line.charAt(c);
+      if (ch === 'X' || ch === 'o') cells.push({ col: c, row: r, accent: ch === 'o' });
     }
   }
   return cells;
 }
 
+var SHAPES = SHAPE_DEFS.map(function (def, index) {
+  var cells = rowsToCells(def.rows);
+  return {
+    index: index, name: def.name, rows: def.rows, cols: def.rows[0].length,
+    cells: cells, need: cells.length, bounds: cellsBounds(def.rows, cells)
+  };
+});
+
+/** 图案实际占用的行列范围，缩略图按此裁切以放大细节 */
+function cellsBounds(rows, cells) {
+  var minR = rows.length, maxR = -1, minC = rows[0].length, maxC = -1;
+  cells.forEach(function (p) {
+    if (p.row < minR) minR = p.row;
+    if (p.row > maxR) maxR = p.row;
+    if (p.col < minC) minC = p.col;
+    if (p.col > maxC) maxC = p.col;
+  });
+  return { minR: minR, maxR: maxR, minC: minC, maxC: maxC };
+}
+
+function heartCells() {
+  return rowsToCells(HEART_ROWS);
+}
+
+function shapeUnlocked(park, shape) {
+  return !!(park && shape && (park.stickers || 0) >= shape.need);
+}
+
+/** 当前可照着拼的形状：贴纸不够时自动切到已解锁的形状；全锁住时指向爱心雏形 */
+function currentShape(park) {
+  var picked = park && typeof park.selectedShape === 'number' ? park.selectedShape : -1;
+  if (picked >= 0 && picked < SHAPES.length && shapeUnlocked(park, SHAPES[picked])) return SHAPES[picked];
+  for (var i = 0; i < SHAPES.length; i++) {
+    if (shapeUnlocked(park, SHAPES[i])) return SHAPES[i];
+  }
+  for (var h = 0; h < SHAPES.length; h++) {
+    if (SHAPES[h].name === '爱心') return SHAPES[h];
+  }
+  return SHAPES[SHAPES.length - 1];
+}
+
 function wallLayout(field, cols, rows, withSample) {
   cols = cols || 10;
   rows = rows || 12;
-  var sampleW = withSample === false ? 0 : (field.w >= 360 ? 78 : 64);
-  var gap = sampleW ? 8 : 0;
+  // 图鉴改为画板下方的横向条带，画板得以横向铺满整块区域、格子明显变大
+  var guideH = withSample === false ? 0 : Math.min(150, Math.max(104, Math.round(field.h * 0.25)));
+  var gapV = guideH ? 8 : 0;
+  // 画板右侧留一条竖排调色板：选完颜色紧接着点格子，不用再跑到屏幕底部
+  var strip = guideH ? 26 : 0;
+  var gap = guideH ? 6 : 0;
   var boardX = field.x + 10;
   var boardY = field.y + 4;
-  var boardW = Math.max(120, field.w - 20 - sampleW - gap);
-  var boardH = Math.max(150, field.h - 8);
-  var sample = {
-    x: boardX + boardW + gap,
-    y: boardY,
-    w: sampleW,
-    h: Math.min(boardH, field.w >= 360 ? 176 : 158)
-  };
+  var boardW = Math.max(120, field.w - 20 - strip - gap);
+  var boardH = Math.max(150, field.h - 8 - guideH - gapV);
+  var sample = guideH ? {
+    x: field.x + 10,
+    y: boardY + boardH + gapV,
+    w: Math.max(0, field.w - 20),
+    h: Math.max(0, field.y + field.h - (boardY + boardH + gapV))
+  } : { x: 0, y: 0, w: 0, h: 0 };
   var padX = 8;
   var padY = 8;
   var innerW = Math.max(100, boardW - padX * 2);
@@ -205,10 +324,11 @@ function wallLayout(field, cols, rows, withSample) {
   var gridH = cell * rows;
   var fittedH = Math.min(boardH, gridH + padY * 2);
   var fittedY = boardY + Math.max(0, (boardH - fittedH) / 2);
-  sample.y = fittedY;
-  sample.h = Math.min(fittedH, sample.h);
+  // 调色板与画板等高等齐，色圈正好落在拼图区旁边
+  var palette = { x: boardX + boardW + gap, y: fittedY, w: strip, h: fittedH };
   return {
     board: { x: boardX, y: fittedY, w: boardW, h: fittedH },
+    palette: palette,
     sample: sample,
     grid: {
       cols: cols,
@@ -312,12 +432,17 @@ function createWall(field, record, config) {
     walls: ((record && record.walls) || []).map(function (page) { return (page || []).slice(); }),
     viewAlbum: -1,
     albumPage: 0,
+    selectedShape: 0,
     board: layout.board,
+    palette: layout.palette,
     sample: layout.sample,
     grid: layout.grid,
     stroke: null
   };
   if (park.colors.indexOf(park.paintColor) < 0) park.paintColor = park.colors[0] || 'blue';
+  for (var si = 0; si < SHAPES.length; si++) {
+    if (shapeUnlocked(park, SHAPES[si])) { park.selectedShape = si; break; }
+  }
   snapWall(park);
   park.walls = park.walls.map(function (page) {
     var view = { grid: park.grid, placed: (page || []).slice() };
@@ -631,6 +756,9 @@ module.exports = {
   wallGrid: wallGrid,
   wallLayout: wallLayout,
   heartCells: heartCells,
+  SHAPES: SHAPES,
+  shapeUnlocked: shapeUnlocked,
+  currentShape: currentShape,
   snapWall: snapWall,
   parkTimeLeft: parkTimeLeft,
   updatePark: updatePark,
