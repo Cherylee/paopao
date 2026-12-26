@@ -249,10 +249,14 @@ function onStageFailed() {
 
 function reviveCurrentStage() {
   if (!stageState || stageState.revived) return;
-  platform.showRewardedVideo(config.ads, function (watched) {
+  platform.showRewardedVideo(config.ads, function (watched, err) {
     if (!watched) {
       onStageFailed();
-      skinTip = { text: '看完广告才能复活', born: Date.now(), duration: 1600 };
+      skinTip = {
+        text: err ? platform.adFailMessage(err) : '看完广告才能复活',
+        born: Date.now(),
+        duration: 1800
+      };
       return;
     }
     if (!logic.reviveStage(stageState, Date.now(), config.ads && config.ads.reviveBonusMs)) {
@@ -266,9 +270,13 @@ function reviveCurrentStage() {
 
 function watchStickerAd() {
   if (!canOfferStickerAd()) return;
-  platform.showRewardedVideo(config.ads, function (watched) {
+  platform.showRewardedVideo(config.ads, function (watched, err) {
     if (!watched) {
-      skinTip = { text: '看完广告才能领贴纸', born: Date.now(), duration: 1600 };
+      skinTip = {
+        text: err ? platform.adFailMessage(err) : '看完广告才能领贴纸',
+        born: Date.now(),
+        duration: 1800
+      };
       return;
     }
     if (!park || park.kind !== 'wall') return;

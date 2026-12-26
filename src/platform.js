@@ -233,9 +233,26 @@ function playCombo(count) { audio.playCombo(count); }
 
 var rewardedAd = null;
 var rewardedClose = null;
+var rewardedError = null;
 
 function adsConfigured(ads) {
   return !!(ads && ads.enabled && ads.rewardedReviveId);
+}
+
+function adErrorCode(err) {
+  if (!err) return 0;
+  return Number(err.errCode || err.err_code || 0) || 0;
+}
+
+/** 把微信广告错误转成玩家能看懂的提示 */
+function adFailMessage(err) {
+  var code = adErrorCode(err);
+  if (code === 1005) return '广告还在审核中，请稍后再试';
+  if (code === 1004) return '暂时没有合适的广告，请稍后再试';
+  if (code === 1002) return '广告位无效，请检查广告配置';
+  if (code === 1006) return '广告审核未通过，请稍后再试';
+  if (code === 1007 || code === 1008) return '广告暂不可用，请稍后再试';
+  return '广告暂时无法播放，请稍后再试';
 }
 
 /** 广告打开且具备展示条件时，才出现激励视频入口 */
@@ -252,30 +269,41 @@ function canOfferRevive(ads) {
 function initAds(ads) {
   rewardedAd = null;
   rewardedClose = null;
+  rewardedError = null;
   if (!isWx || !adsConfigured(ads) || typeof wx.createRewardedVideoAd !== 'function') return;
   try {
     rewardedAd = wx.createRewardedVideoAd({ adUnitId: ads.rewardedReviveId });
-    rewardedAd.onLoad(function () {});
-    rewardedAd.onError(function () {});
+    rewardedAd.onLoad(function () {
+      rewardedError = null;
+    });
+    rewardedAd.onError(function (err) {
+      rewardedError = err || { errMsg: 'ad error' };
+    });
     rewardedAd.onClose(function (res) {
       var watched = !res || res.isEnded;
       var cb = rewardedClose;
       rewardedClose = null;
       if (cb) cb(!!watched);
     });
+    if (typeof rewardedAd.load === 'function') {
+      rewardedAd.load().catch(function (err) {
+        rewardedError = err || rewardedError;
+      });
+    }
   } catch (e) {
     rewardedAd = null;
   }
 }
 
 /**
- * 播放激励视频。done(true) 表示完整看完，可以发复活奖励。
+ * 播放激励视频。done(true) 表示完整看完，可以发奖励。
+ * 广告没拉起来时，第二个参数带上失败原因，避免误报成“没看完”。
  * 浏览器预览没有微信广告，打开开关后直接视为看完，方便检查流程。
  */
 function showRewardedVideo(ads, done) {
   var finish = typeof done === 'function' ? done : noop;
   if (!canShowRewarded(ads)) {
-    finish(false);
+    finish(false, { errMsg: 'ads unavailable' });
     return;
   }
   if (!isWx) {
@@ -283,17 +311,26 @@ function showRewardedVideo(ads, done) {
     return;
   }
   if (!rewardedAd) {
-    finish(false);
+    finish(false, rewardedError || { errMsg: 'ad not ready' });
     return;
   }
-  rewardedClose = finish;
-  rewardedAd.show().catch(function () {
-    rewardedAd.load().then(function () {
-      return rewardedAd.show();
-    }).catch(function () {
-      rewardedClose = null;
-      finish(false);
-    });
+  rewardedClose = function (watched) {
+    finish(!!watched);
+  };
+  var tryShow = function () {
+    return rewardedAd.show();
+  };
+  var start = typeof rewardedAd.load === 'function'
+    ? rewardedAd.load().then(tryShow)
+    : tryShow();
+  start.catch(function () {
+    var retry = typeof rewardedAd.load === 'function'
+      ? rewardedAd.load().then(tryShow)
+      : tryShow();
+    return retry;
+  }).catch(function (err) {
+    rewardedClose = null;
+    finish(false, err || rewardedError || { errMsg: 'ad show failed' });
   });
 }
 
@@ -318,6 +355,7 @@ module.exports = {
   playCombo: playCombo,
   canOfferRevive: canOfferRevive,
   canShowRewarded: canShowRewarded,
+  adFailMessage: adFailMessage,
   initAds: initAds,
   showRewardedVideo: showRewardedVideo
 };
