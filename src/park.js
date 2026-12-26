@@ -159,26 +159,76 @@ function updateDrag(park, now) {
   return null;
 }
 
-function wallGrid(field, max) {
-  var cols = 6;
-  var rows = Math.ceil((max || 36) / cols);
-  var padX = 28;
-  var padY = 22;
-  var innerW = Math.max(120, field.w - padX * 2);
-  var innerH = Math.max(160, field.h - padY * 2 - 8);
+var HEART_ROWS = [
+  '..XX.XX..',
+  '.XXXXXXX.',
+  'XXXXXXXXX',
+  'XXXXXXXXX',
+  '.XXXXXXX.',
+  '..XXXXX..',
+  '...XXX...',
+  '....X....'
+];
+
+function heartCells() {
+  var cells = [];
+  for (var r = 0; r < HEART_ROWS.length; r++) {
+    var line = HEART_ROWS[r];
+    for (var c = 0; c < line.length; c++) {
+      if (line.charAt(c) === 'X') cells.push({ col: c, row: r });
+    }
+  }
+  return cells;
+}
+
+function wallLayout(field, cols, rows, withSample) {
+  cols = cols || 10;
+  rows = rows || 12;
+  var sampleW = withSample === false ? 0 : (field.w >= 360 ? 78 : 64);
+  var gap = sampleW ? 8 : 0;
+  var boardX = field.x + 10;
+  var boardY = field.y + 4;
+  var boardW = Math.max(120, field.w - 20 - sampleW - gap);
+  var boardH = Math.max(150, field.h - 8);
+  var sample = {
+    x: boardX + boardW + gap,
+    y: boardY,
+    w: sampleW,
+    h: Math.min(boardH, field.w >= 360 ? 176 : 158)
+  };
+  var padX = 8;
+  var padY = 8;
+  var innerW = Math.max(100, boardW - padX * 2);
+  var innerH = Math.max(120, boardH - padY * 2);
   var cell = Math.min(innerW / cols, innerH / rows);
   var gridW = cell * cols;
   var gridH = cell * rows;
+  var fittedH = Math.min(boardH, gridH + padY * 2);
+  var fittedY = boardY + Math.max(0, (boardH - fittedH) / 2);
+  sample.y = fittedY;
+  sample.h = Math.min(fittedH, sample.h);
   return {
-    cols: cols,
-    rows: rows,
-    cell: cell,
-    x: field.x + (field.w - gridW) / 2,
-    y: field.y + padY,
-    w: gridW,
-    h: gridH,
-    r: Math.max(12, Math.min(18, cell * 0.32))
+    board: { x: boardX, y: fittedY, w: boardW, h: fittedH },
+    sample: sample,
+    grid: {
+      cols: cols,
+      rows: rows,
+      cell: cell,
+      x: boardX + (boardW - gridW) / 2,
+      y: fittedY + (fittedH - gridH) / 2,
+      w: gridW,
+      h: gridH,
+      r: Math.max(4, Math.min(14, cell * 0.42))
+    }
   };
+}
+
+function wallGrid(field, max, spec) {
+  spec = spec || {};
+  var cols = spec.cols || 10;
+  var rows = spec.rows || Math.max(1, Math.ceil((max || 120) / cols));
+  if (!spec.rows && !max) rows = 12;
+  return wallLayout(field, cols, rows, false).grid;
 }
 
 function cellCenter(grid, col, row) {
@@ -212,7 +262,10 @@ function snapWall(park) {
   var next = [];
   (park.placed || []).forEach(function (b) {
     var cell = (typeof b.col === 'number' && typeof b.row === 'number')
-      ? { col: b.col, row: b.row }
+      ? {
+        col: clamp(Math.floor(b.col), 0, grid.cols - 1),
+        row: clamp(Math.floor(b.row), 0, grid.rows - 1)
+      }
       : nearestCell(grid, b.x, b.y);
     var key = cellKey(cell.col, cell.row);
     if (used[key]) {
@@ -244,7 +297,10 @@ function snapWall(park) {
 
 function createWall(field, record, config) {
   var parkCfg = (config && config.park) || {};
-  var max = parkCfg.wallMax || 36;
+  var cols = parkCfg.wallCols || 10;
+  var rows = parkCfg.wallRows || 12;
+  var max = parkCfg.wallMax || (cols * rows);
+  var layout = wallLayout(field, cols, rows);
   var park = {
     kind: 'wall',
     field: field,
@@ -252,9 +308,22 @@ function createWall(field, record, config) {
     placed: ((record && record.wall) || []).slice(),
     max: max,
     colors: ((config && config.colors) || []).map(function (c) { return c.id; }),
-    grid: wallGrid(field, max)
+    paintColor: (record && record.paintColor) || 'blue',
+    walls: ((record && record.walls) || []).map(function (page) { return (page || []).slice(); }),
+    viewAlbum: -1,
+    albumPage: 0,
+    board: layout.board,
+    sample: layout.sample,
+    grid: layout.grid,
+    stroke: null
   };
+  if (park.colors.indexOf(park.paintColor) < 0) park.paintColor = park.colors[0] || 'blue';
   snapWall(park);
+  park.walls = park.walls.map(function (page) {
+    var view = { grid: park.grid, placed: (page || []).slice() };
+    snapWall(view);
+    return view.placed;
+  });
   return park;
 }
 
@@ -397,7 +466,11 @@ function pointerDown(park, x, y) {
     if (dx * dx + dy * dy <= (park.br + 10) * (park.br + 10)) park.dragging = true;
     return;
   }
-  if (park.kind === 'wall') placeSticker(park, x, y);
+  if (park.kind === 'wall') beginWallStroke(park, x, y);
+}
+
+function wallFull(park) {
+  return !!(park && park.kind === 'wall' && park.placed.length >= park.max);
 }
 
 function pointerMove(park, x, y) {
@@ -410,11 +483,14 @@ function pointerMove(park, x, y) {
   if (park.kind === 'drag' && park.dragging) {
     park.bx = x;
     park.by = y;
+    return;
   }
+  if (park.kind === 'wall' && park.stroke) applyWallStroke(park, x, y);
 }
 
 function pointerUp(park, now) {
   if (!park) return;
+  if (park.kind === 'wall') park.stroke = null;
   if (park.kind === 'blow' && park.holding) releaseBlow(park, now || Date.now());
   if (park.kind === 'burst') park.holding = false;
   if (park.kind === 'drag' && park.dragging) {
@@ -430,42 +506,119 @@ function pointerUp(park, now) {
 }
 
 function findPlacedAt(park, x, y) {
+  var grid = park.grid;
+  if (grid && x >= grid.x && x <= grid.x + grid.w && y >= grid.y && y <= grid.y + grid.h) {
+    var cell = nearestCell(grid, x, y);
+    for (var n = 0; n < (park.placed || []).length; n++) {
+      if (park.placed[n].col === cell.col && park.placed[n].row === cell.row) return n;
+    }
+    return -1;
+  }
   var list = park.placed || [];
   for (var i = list.length - 1; i >= 0; i--) {
     var b = list[i];
     var dx = x - b.x;
     var dy = y - b.y;
-    if (dx * dx + dy * dy <= (b.r + 6) * (b.r + 6)) return i;
+    if (dx * dx + dy * dy <= (b.r + 4) * (b.r + 4)) return i;
   }
   return -1;
 }
 
+function paintColorOf(park) {
+  var colors = park.colors && park.colors.length ? park.colors : ['blue'];
+  return park.paintColor && colors.indexOf(park.paintColor) >= 0 ? park.paintColor : colors[0];
+}
+
+function placeOnCell(park, col, row, colorId) {
+  if (park.stickers <= 0 || park.placed.length >= park.max) return false;
+  var used = occupiedMap(park.placed);
+  if (used[cellKey(col, row)]) return false;
+  var pos = cellCenter(park.grid, col, row);
+  park.placed.push({
+    x: pos.x,
+    y: pos.y,
+    r: park.grid.r,
+    colorId: colorId,
+    col: col,
+    row: row
+  });
+  park.stickers -= 1;
+  return true;
+}
+
 function placeSticker(park, x, y) {
-  if (!park || park.kind !== 'wall') return false;
+  if (!park || park.kind !== 'wall' || park.viewAlbum !== -1) return false;
   var hit = findPlacedAt(park, x, y);
   if (hit >= 0) {
+    var current = park.placed[hit];
+    var paint = paintColorOf(park);
+    if (current.colorId !== paint) {
+      current.colorId = paint;
+      return true;
+    }
     park.placed.splice(hit, 1);
     park.stickers += 1;
     return true;
   }
-  if (park.stickers <= 0 || park.placed.length >= park.max) return false;
   var grid = park.grid || wallGrid(park.field, park.max);
   park.grid = grid;
   if (x < grid.x || x > grid.x + grid.w || y < grid.y || y > grid.y + grid.h) return false;
   var cell = nearestCell(grid, x, y);
-  var used = occupiedMap(park.placed);
-  if (used[cellKey(cell.col, cell.row)]) return false;
-  var pos = cellCenter(grid, cell.col, cell.row);
-  var colors = park.colors.length ? park.colors : ['blue'];
-  park.placed.push({
-    x: pos.x,
-    y: pos.y,
-    r: grid.r,
-    colorId: colors[park.placed.length % colors.length],
-    col: cell.col,
-    row: cell.row
-  });
-  park.stickers -= 1;
+  return placeOnCell(park, cell.col, cell.row, paintColorOf(park));
+}
+
+function beginWallStroke(park, x, y) {
+  park.stroke = null;
+  if (!park || park.viewAlbum !== -1) return false;
+  var hit = findPlacedAt(park, x, y);
+  var paint = paintColorOf(park);
+  if (hit >= 0) {
+    park.stroke = park.placed[hit].colorId === paint ? 'erase' : 'recolor';
+  } else {
+    park.stroke = 'paint';
+  }
+  return placeSticker(park, x, y);
+}
+
+function applyWallStroke(park, x, y) {
+  if (!park || park.kind !== 'wall' || park.viewAlbum !== -1 || !park.stroke) return false;
+  var grid = park.grid;
+  if (!grid || x < grid.x || x > grid.x + grid.w || y < grid.y || y > grid.y + grid.h) return false;
+  var cell = nearestCell(grid, x, y);
+  var hit = findPlacedAt(park, cellCenter(grid, cell.col, cell.row).x, cellCenter(grid, cell.col, cell.row).y);
+  var paint = paintColorOf(park);
+  if (park.stroke === 'erase') {
+    if (hit < 0) return false;
+    park.placed.splice(hit, 1);
+    park.stickers += 1;
+    return true;
+  }
+  if (hit >= 0) {
+    if (park.placed[hit].colorId === paint) return false;
+    park.placed[hit].colorId = paint;
+    return true;
+  }
+  if (park.stroke === 'recolor') return false;
+  return placeOnCell(park, cell.col, cell.row, paint);
+}
+
+function clearWall(park) {
+  if (!park || park.kind !== 'wall' || park.viewAlbum !== -1 || !park.placed.length) return false;
+  park.stickers += park.placed.length;
+  park.placed = [];
+  return true;
+}
+
+function archiveWall(park) {
+  if (!park || park.kind !== 'wall' || park.viewAlbum !== -1 || !park.placed.length) return false;
+  park.walls = park.walls || [];
+  if (park.walls.length >= 20) park.walls.shift();
+  park.walls.push(park.placed.map(function (item) {
+    return { x: item.x, y: item.y, r: item.r, colorId: item.colorId, col: item.col, row: item.row };
+  }));
+  park.stickers += park.placed.length;
+  park.placed = [];
+  park.viewAlbum = -2;
   return true;
 }
 
@@ -476,11 +629,17 @@ module.exports = {
   createDrag: createDrag,
   createWall: createWall,
   wallGrid: wallGrid,
+  wallLayout: wallLayout,
+  heartCells: heartCells,
+  snapWall: snapWall,
   parkTimeLeft: parkTimeLeft,
   updatePark: updatePark,
   pointerDown: pointerDown,
   pointerMove: pointerMove,
   pointerUp: pointerUp,
   placeSticker: placeSticker,
+  wallFull: wallFull,
+  clearWall: clearWall,
+  archiveWall: archiveWall,
   releaseBlow: releaseBlow
 };

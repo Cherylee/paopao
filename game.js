@@ -85,13 +85,25 @@ function hudMode() {
 }
 
 function canOfferStickerAd() {
-  return mode === 'wall' && park && park.kind === 'wall' && park.stickers <= 0 && platform.canShowRewarded(config.ads);
+  return mode === 'wall' && park && park.kind === 'wall' && park.viewAlbum === -1
+    && park.stickers <= 0 && !parkLogic.wallFull(park) && platform.canShowRewarded(config.ads);
+}
+
+function wallHint() {
+  if (!park || park.kind !== 'wall') return '';
+  if (park.viewAlbum === -2) return '点一张收藏，就能看完整形状';
+  if (park.viewAlbum >= 0) return '正在看收藏，可翻页或回到拼图';
+  if (parkLogic.wallFull(park)) return '格子用完了，可改颜色，满意后点收藏';
+  return '对照样例，选颜色后点格子或拖着拼';
 }
 
 function playField() {
   var layout = render.hudLayout(sys.width, sys.safeTop, sys.menuButton, hudMode());
   var top = layout.bottom + 8;
-  var bottomReserve = (hudMode() === 'wall' && platform.canShowRewarded(config.ads)) ? 112 : 60;
+  var wallStickers = park && park.kind === 'wall' ? park.stickers : (record.stickers || 0);
+  var wallPainting = !park || park.kind !== 'wall' || park.viewAlbum === -1;
+  var wallNeedAd = hudMode() === 'wall' && wallPainting && wallStickers <= 0 && platform.canShowRewarded(config.ads);
+  var bottomReserve = hudMode() === 'wall' ? (wallNeedAd ? 156 : 112) : 60;
   return {
     x: 0,
     y: top,
@@ -135,15 +147,57 @@ function startPark(kind) {
 function startWall() {
   screen = 'wall'; mode = 'wall';
   park = parkLogic.createWall(playField(), record, config);
+  if (park) park.needAdLayout = canOfferStickerAd();
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null;
+}
+
+function refreshWall(viewAlbum, albumPage) {
+  startWall();
+  if (park && typeof viewAlbum === 'number') park.viewAlbum = viewAlbum;
+  if (park && typeof albumPage === 'number') park.albumPage = albumPage;
+}
+
+function syncWallLayout() {
+  if (!park || park.kind !== 'wall' || park.viewAlbum !== -1) return;
+  var needAd = canOfferStickerAd();
+  if (!!park.needAdLayout === !!needAd) return;
+  saveWall();
+  refreshWall(-1);
 }
 
 function saveWall() {
   if (!park || park.kind !== 'wall') return;
   record.stickers = park.stickers;
   record.wall = park.placed.slice();
+  record.walls = (park.walls || []).map(function (page) { return (page || []).slice(); });
+  record.paintColor = park.paintColor || 'blue';
   platform.setStorage(config.storage.record, record);
+}
+
+function clearCurrentWall() {
+  if (!parkLogic.clearWall(park)) return;
+  saveWall();
+  syncWallLayout();
+  skinTip = { text: '墙已清空，贴纸都收回来了', born: Date.now(), duration: 1600 };
+}
+
+function archiveCurrentWall() {
+  if (!park || !park.placed.length) {
+    skinTip = { text: '先拼一个形状，再点收藏', born: Date.now(), duration: 1600 };
+    return;
+  }
+  var replacing = park.walls && park.walls.length >= 20;
+  if (!parkLogic.archiveWall(park)) return;
+  saveWall();
+  var pageSize = render.albumPageSize(park.field);
+  var lastPage = Math.max(0, Math.ceil((park.walls.length || 1) / pageSize) - 1);
+  refreshWall(-2, lastPage);
+  skinTip = {
+    text: replacing ? '收藏册已满，最早一张已替换' : '已收进收藏册，贴纸收回来了',
+    born: Date.now(),
+    duration: 1800
+  };
 }
 
 function colorOf(id) {
@@ -283,6 +337,7 @@ function watchStickerAd() {
     var n = Math.max(1, Math.round((config.ads && config.ads.stickerReward) || 3));
     park.stickers += n;
     saveWall();
+    refreshWall(-1);
     skinTip = { text: '贴纸 +' + n, born: Date.now(), duration: 1400 };
   });
 }
@@ -368,11 +423,22 @@ function buildParkHud(now) {
 }
 
 function buildWallHud() {
+  var albumCount = park && park.walls ? park.walls.length : ((record.walls && record.walls.length) || 0);
   return {
     mode: 'wall',
     stickers: park ? park.stickers : (record.stickers || 0),
     skinName: activeSkin() ? activeSkin().name : '',
-    stickerAd: canOfferStickerAd()
+    stickerAd: canOfferStickerAd(),
+    wallHint: wallHint(),
+    wallHintShort: park && park.viewAlbum === -2
+      ? '点缩略图查看形状'
+      : (park && park.viewAlbum >= 0
+        ? '翻看已收藏的形状'
+        : (park && parkLogic.wallFull(park)
+          ? '可改颜色，满意后收藏'
+          : (park && park.stickers ? '对照样例，自由拼形状' : (canOfferStickerAd() ? '看广告可领3张贴纸' : '闯关时点开礼物泡泡可收集')))),
+    viewAlbum: park ? park.viewAlbum : -1,
+    albumCount: albumCount
   };
 }
 
@@ -404,7 +470,30 @@ function draw(now) {
     render.drawRipples(ctx, ripples, theme, now);
     render.drawParticles(ctx, particles, theme, now);
   } else if (mode === 'wall' && park) {
-    render.drawWall(ctx, park, theme, now, colorOf);
+    if (park.viewAlbum === -2) {
+      var album = render.drawAlbum(ctx, park, theme, now, colorOf);
+      (album.thumbs || []).forEach(function (thumb) {
+        buttons.push({ rect: thumb.rect, action: 'wall-album-open', index: thumb.index });
+      });
+      park.albumPageCount = album.pageCount || 1;
+    } else {
+      var wallView = park;
+      if (park.viewAlbum >= 0 && park.walls[park.viewAlbum]) {
+        var viewLayout = parkLogic.wallLayout(park.field, park.grid.cols, park.grid.rows, false);
+        wallView = {
+          kind: 'wall',
+          field: park.field,
+          board: viewLayout.board,
+          grid: viewLayout.grid,
+          max: park.max,
+          colors: park.colors,
+          placed: park.walls[park.viewAlbum].slice(),
+          viewAlbum: park.viewAlbum
+        };
+        parkLogic.snapWall(wallView);
+      }
+      render.drawWall(ctx, wallView, theme, now, colorOf);
+    }
   }
 
   // 泡泡
@@ -469,15 +558,81 @@ function draw(now) {
     if (spanel.wallButton) buttons.push({ rect: spanel.wallButton, action: 'wall' });
   }
 
-  if (mode === 'wall' && !modal && screen === 'wall') {
-    var wallBtn = { x: sys.width / 2 - 78, y: sys.height - sys.safeBottom - 56, w: 156, h: 40 };
-    if (canOfferStickerAd()) {
-      var adBtn = { x: sys.width / 2 - 96, y: wallBtn.y - 48, w: 192, h: 40 };
-      render.drawButton(ctx, theme, adBtn, '看广告领3张贴纸', 'primary');
-      buttons.push({ rect: adBtn, action: 'wall-ad' });
-      render.drawButton(ctx, theme, wallBtn, '返回游戏', 'ghost');
-    } else {
-      render.drawButton(ctx, theme, wallBtn, '返回游戏', 'primary');
+  if (mode === 'wall' && !modal && screen === 'wall' && park) {
+    var painting = park.viewAlbum === -1;
+    var viewingPiece = park.viewAlbum >= 0;
+    var btnY = sys.height - sys.safeBottom - 56;
+    var wallBtn = { x: sys.width - 92, y: btnY, w: 80, h: 40 };
+    if (painting) {
+      var colors = config.colors || [];
+      var dot = 22;
+      var gap = 8;
+      var rowW = colors.length * dot + (colors.length - 1) * gap;
+      var rowX = sys.width / 2 - rowW / 2;
+      var rowY = btnY - 40;
+      colors.forEach(function (c, i) {
+        var rect = { x: rowX + i * (dot + gap), y: rowY, w: dot, h: dot };
+        ctx.beginPath();
+        ctx.fillStyle = c.solid;
+        ctx.arc(rect.x + dot / 2, rect.y + dot / 2, 9, 0, Math.PI * 2);
+        ctx.fill();
+        if (park.paintColor === c.id) {
+          ctx.strokeStyle = theme.primaryDark;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(rect.x + dot / 2, rect.y + dot / 2, 11, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        buttons.push({ rect: rect, action: 'wall-color', colorId: c.id });
+      });
+      if (canOfferStickerAd()) {
+        var adBtn = { x: sys.width / 2 - 96, y: btnY - 88, w: 192, h: 40 };
+        render.drawButton(ctx, theme, adBtn, '看广告领3张贴纸', 'primary');
+        buttons.push({ rect: adBtn, action: 'wall-ad' });
+      }
+      var clearBtn = { x: 12, y: btnY, w: 58, h: 40 };
+      var saveBtn = { x: 76, y: btnY, w: 58, h: 40 };
+      var albumBtn = { x: 140, y: btnY, w: 70, h: 40 };
+      wallBtn = { x: sys.width - 92, y: btnY, w: 80, h: 40 };
+      if (sys.width < 360) {
+        clearBtn.w = 52;
+        saveBtn = { x: 68, y: btnY, w: 52, h: 40 };
+        albumBtn = { x: 124, y: btnY, w: 64, h: 40 };
+        wallBtn = { x: sys.width - 84, y: btnY, w: 72, h: 40 };
+      }
+      render.drawButton(ctx, theme, clearBtn, '清空', 'ghost');
+      render.drawButton(ctx, theme, saveBtn, '收藏', park.placed.length ? 'primary' : 'ghost');
+      render.drawButton(ctx, theme, albumBtn, '收藏册', 'ghost');
+      render.drawButton(ctx, theme, wallBtn, '返回', 'ghost');
+      buttons.push({ rect: clearBtn, action: 'wall-clear' });
+      buttons.push({ rect: saveBtn, action: 'wall-archive' });
+      buttons.push({ rect: albumBtn, action: 'wall-album' });
+    } else if (park.viewAlbum === -2) {
+      wallBtn = { x: sys.width - 84, y: btnY, w: 72, h: 40 };
+      var backPaintBtn = { x: 12, y: btnY, w: sys.width - 108, h: 40 };
+      render.drawButton(ctx, theme, backPaintBtn, '回到拼图', 'primary');
+      buttons.push({ rect: backPaintBtn, action: 'wall-album-back' });
+      render.drawButton(ctx, theme, wallBtn, '返回', 'ghost');
+      if ((park.albumPageCount || 1) > 1) {
+        var prevPageBtn = { x: 12, y: btnY - 48, w: 84, h: 40 };
+        var nextPageBtn = { x: sys.width - 96, y: btnY - 48, w: 84, h: 40 };
+        render.drawButton(ctx, theme, prevPageBtn, '上一页', 'ghost');
+        render.drawButton(ctx, theme, nextPageBtn, '下一页', 'ghost');
+        buttons.push({ rect: prevPageBtn, action: 'wall-album-page-prev' });
+        buttons.push({ rect: nextPageBtn, action: 'wall-album-page-next' });
+      }
+    } else if (viewingPiece) {
+      var prevBtn = { x: 12, y: btnY, w: 64, h: 40 };
+      var nextBtn = { x: 80, y: btnY, w: 64, h: 40 };
+      var galleryBtn = { x: 148, y: btnY, w: 64, h: 40 };
+      wallBtn = { x: sys.width - 84, y: btnY, w: 72, h: 40 };
+      render.drawButton(ctx, theme, prevBtn, '上一张', 'ghost');
+      render.drawButton(ctx, theme, nextBtn, '下一张', 'ghost');
+      render.drawButton(ctx, theme, galleryBtn, '收藏册', 'primary');
+      render.drawButton(ctx, theme, wallBtn, '返回', 'ghost');
+      buttons.push({ rect: prevBtn, action: 'wall-album-prev' });
+      buttons.push({ rect: nextBtn, action: 'wall-album-next' });
+      buttons.push({ rect: galleryBtn, action: 'wall-album' });
     }
     buttons.push({ rect: wallBtn, action: 'wall-done' });
   }
@@ -506,8 +661,15 @@ function onPointerStart(x, y) {
         return;
       }
     }
+    var wasFull = mode === 'wall' && parkLogic.wallFull(park);
     parkLogic.pointerDown(park, x, y);
-    if (mode === 'wall') saveWall();
+    if (mode === 'wall') {
+      saveWall();
+      syncWallLayout();
+      if (!wasFull && parkLogic.wallFull(park)) {
+        skinTip = { text: '格子用完了，还可以改颜色或收藏', born: Date.now(), duration: 2000 };
+      }
+    }
     return;
   }
   onTap(x, y);
@@ -521,6 +683,10 @@ function onPointerMove(x, y) {
 function onPointerEnd(x, y) {
   if ((mode === 'park' || mode === 'wall') && park) {
     parkLogic.pointerUp(park, Date.now());
+    if (mode === 'wall') {
+      saveWall();
+      syncWallLayout();
+    }
     if (mode === 'park' && park.kind === 'blow') platform.playPop();
   }
 }
@@ -578,6 +744,38 @@ function onTap(x, y) {
       if (act === 'skins') { screen = 'skins'; return; }
       if (act === 'wall-done') { saveWall(); park = null; startStage(record.cleared); return; }
       if (act === 'wall-ad') { watchStickerAd(); return; }
+      if (act === 'wall-color') {
+        park.paintColor = buttons[b].colorId;
+        saveWall();
+        return;
+      }
+      if (act === 'wall-clear') { clearCurrentWall(); return; }
+      if (act === 'wall-archive') { archiveCurrentWall(); return; }
+      if (act === 'wall-album') {
+        park.viewAlbum = -2;
+        return;
+      }
+      if (act === 'wall-album-open') {
+        park.viewAlbum = buttons[b].index;
+        return;
+      }
+      if (act === 'wall-album-back') { park.viewAlbum = -1; return; }
+      if (act === 'wall-album-prev') {
+        if (park.viewAlbum > 0) park.viewAlbum -= 1;
+        return;
+      }
+      if (act === 'wall-album-next') {
+        if (park.walls && park.viewAlbum < park.walls.length - 1) park.viewAlbum += 1;
+        return;
+      }
+      if (act === 'wall-album-page-prev') {
+        if ((park.albumPage || 0) > 0) park.albumPage -= 1;
+        return;
+      }
+      if (act === 'wall-album-page-next') {
+        if ((park.albumPage || 0) < (park.albumPageCount || 1) - 1) park.albumPage += 1;
+        return;
+      }
     }
   }
 
@@ -712,6 +910,12 @@ function resize() {
   }
   if (stageState) stageState.game.field = playField();
   if (endlessGame) endlessGame.field = playField();
+  if (mode === 'wall' && park && park.kind === 'wall') {
+    var viewAlbum = park.viewAlbum;
+    var albumPage = park.albumPage || 0;
+    saveWall();
+    refreshWall(viewAlbum, albumPage);
+  }
 }
 
 function sharePayload() {

@@ -212,7 +212,9 @@ module.exports = {
     burstShrink: 0.062,
     popDuration: 20000,
     dragDuration: 22000,
-    wallMax: 36
+    wallCols: 10,
+    wallRows: 12,
+    wallMax: 120
   },
   rare: {
     interval: 6500,

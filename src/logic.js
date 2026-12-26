@@ -420,7 +420,33 @@ function chainScore(count, config) {
 
 /** 新建成绩记录：通关数决定等级，skin 是玩家选择的皮肤索引（解压/无尽用） */
 function createRecord() {
-  return { cleared: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [] };
+  return { cleared: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue' };
+}
+
+function normalizeWallItems(list, max) {
+  var wall = [];
+  if (!Array.isArray(list)) return wall;
+  list.slice(0, max || 120).forEach(function (item) {
+    if (!item) return;
+    var x = Number(item.x);
+    var y = Number(item.y);
+    var hasPos = isFinite(x) && isFinite(y);
+    var hasCell = typeof item.col === 'number' && typeof item.row === 'number'
+      && isFinite(item.col) && isFinite(item.row);
+    if (!hasPos && !hasCell) return;
+    var next = {
+      x: hasPos ? x : 0,
+      y: hasPos ? y : 0,
+      r: Math.max(4, Math.min(28, Number(item.r) || 16)),
+      colorId: item.colorId || 'blue'
+    };
+    if (hasCell) {
+      next.col = Math.max(0, Math.floor(item.col));
+      next.row = Math.max(0, Math.floor(item.row));
+    }
+    wall.push(next);
+  });
+  return wall;
 }
 
 /**
@@ -437,22 +463,24 @@ function normalizeRecord(raw) {
     if (si >= 0) skin = si;
   }
   var stickers = Math.max(0, Math.floor(Number(r.stickers) || 0));
-  var wall = [];
-  if (Array.isArray(r.wall)) {
-    r.wall.slice(0, 36).forEach(function (item) {
-      if (!item) return;
-      var x = Number(item.x);
-      var y = Number(item.y);
-      if (!isFinite(x) || !isFinite(y)) return;
-      wall.push({
-        x: x,
-        y: y,
-        r: Math.max(10, Math.min(28, Number(item.r) || 16)),
-        colorId: item.colorId || 'blue'
-      });
+  var wall = normalizeWallItems(r.wall, 120);
+  var walls = [];
+  if (Array.isArray(r.walls)) {
+    r.walls.slice(0, 20).forEach(function (page) {
+      var items = normalizeWallItems(page, 120);
+      if (items.length) walls.push(items);
     });
   }
-  return { cleared: cleared, skin: skin, relaxPopped: relaxPopped, stickers: stickers, wall: wall };
+  var paintColor = typeof r.paintColor === 'string' && r.paintColor ? r.paintColor : 'blue';
+  return {
+    cleared: cleared,
+    skin: skin,
+    relaxPopped: relaxPopped,
+    stickers: stickers,
+    wall: wall,
+    walls: walls,
+    paintColor: paintColor
+  };
 }
 
 /** 通关后进入的乐园玩法：每 5 关一次，第 12 关留给无尽解锁。吹泡泡、吹爆、点破飘泡、拖进光圈轮流出现 */

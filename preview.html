@@ -244,7 +244,9 @@ module.exports = {
     burstShrink: 0.062,
     popDuration: 20000,
     dragDuration: 22000,
-    wallMax: 36
+    wallCols: 10,
+    wallRows: 12,
+    wallMax: 120
   },
   rare: {
     interval: 6500,
@@ -911,7 +913,33 @@ function chainScore(count, config) {
 
 /** 新建成绩记录：通关数决定等级，skin 是玩家选择的皮肤索引（解压/无尽用） */
 function createRecord() {
-  return { cleared: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [] };
+  return { cleared: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue' };
+}
+
+function normalizeWallItems(list, max) {
+  var wall = [];
+  if (!Array.isArray(list)) return wall;
+  list.slice(0, max || 120).forEach(function (item) {
+    if (!item) return;
+    var x = Number(item.x);
+    var y = Number(item.y);
+    var hasPos = isFinite(x) && isFinite(y);
+    var hasCell = typeof item.col === 'number' && typeof item.row === 'number'
+      && isFinite(item.col) && isFinite(item.row);
+    if (!hasPos && !hasCell) return;
+    var next = {
+      x: hasPos ? x : 0,
+      y: hasPos ? y : 0,
+      r: Math.max(4, Math.min(28, Number(item.r) || 16)),
+      colorId: item.colorId || 'blue'
+    };
+    if (hasCell) {
+      next.col = Math.max(0, Math.floor(item.col));
+      next.row = Math.max(0, Math.floor(item.row));
+    }
+    wall.push(next);
+  });
+  return wall;
 }
 
 /**
@@ -928,22 +956,24 @@ function normalizeRecord(raw) {
     if (si >= 0) skin = si;
   }
   var stickers = Math.max(0, Math.floor(Number(r.stickers) || 0));
-  var wall = [];
-  if (Array.isArray(r.wall)) {
-    r.wall.slice(0, 36).forEach(function (item) {
-      if (!item) return;
-      var x = Number(item.x);
-      var y = Number(item.y);
-      if (!isFinite(x) || !isFinite(y)) return;
-      wall.push({
-        x: x,
-        y: y,
-        r: Math.max(10, Math.min(28, Number(item.r) || 16)),
-        colorId: item.colorId || 'blue'
-      });
+  var wall = normalizeWallItems(r.wall, 120);
+  var walls = [];
+  if (Array.isArray(r.walls)) {
+    r.walls.slice(0, 20).forEach(function (page) {
+      var items = normalizeWallItems(page, 120);
+      if (items.length) walls.push(items);
     });
   }
-  return { cleared: cleared, skin: skin, relaxPopped: relaxPopped, stickers: stickers, wall: wall };
+  var paintColor = typeof r.paintColor === 'string' && r.paintColor ? r.paintColor : 'blue';
+  return {
+    cleared: cleared,
+    skin: skin,
+    relaxPopped: relaxPopped,
+    stickers: stickers,
+    wall: wall,
+    walls: walls,
+    paintColor: paintColor
+  };
 }
 
 /** 通关后进入的乐园玩法：每 5 关一次，第 12 关留给无尽解锁。吹泡泡、吹爆、点破飘泡、拖进光圈轮流出现 */
@@ -1769,26 +1799,76 @@ function updateDrag(park, now) {
   return null;
 }
 
-function wallGrid(field, max) {
-  var cols = 6;
-  var rows = Math.ceil((max || 36) / cols);
-  var padX = 28;
-  var padY = 22;
-  var innerW = Math.max(120, field.w - padX * 2);
-  var innerH = Math.max(160, field.h - padY * 2 - 8);
+var HEART_ROWS = [
+  '..XX.XX..',
+  '.XXXXXXX.',
+  'XXXXXXXXX',
+  'XXXXXXXXX',
+  '.XXXXXXX.',
+  '..XXXXX..',
+  '...XXX...',
+  '....X....'
+];
+
+function heartCells() {
+  var cells = [];
+  for (var r = 0; r < HEART_ROWS.length; r++) {
+    var line = HEART_ROWS[r];
+    for (var c = 0; c < line.length; c++) {
+      if (line.charAt(c) === 'X') cells.push({ col: c, row: r });
+    }
+  }
+  return cells;
+}
+
+function wallLayout(field, cols, rows, withSample) {
+  cols = cols || 10;
+  rows = rows || 12;
+  var sampleW = withSample === false ? 0 : (field.w >= 360 ? 78 : 64);
+  var gap = sampleW ? 8 : 0;
+  var boardX = field.x + 10;
+  var boardY = field.y + 4;
+  var boardW = Math.max(120, field.w - 20 - sampleW - gap);
+  var boardH = Math.max(150, field.h - 8);
+  var sample = {
+    x: boardX + boardW + gap,
+    y: boardY,
+    w: sampleW,
+    h: Math.min(boardH, field.w >= 360 ? 176 : 158)
+  };
+  var padX = 8;
+  var padY = 8;
+  var innerW = Math.max(100, boardW - padX * 2);
+  var innerH = Math.max(120, boardH - padY * 2);
   var cell = Math.min(innerW / cols, innerH / rows);
   var gridW = cell * cols;
   var gridH = cell * rows;
+  var fittedH = Math.min(boardH, gridH + padY * 2);
+  var fittedY = boardY + Math.max(0, (boardH - fittedH) / 2);
+  sample.y = fittedY;
+  sample.h = Math.min(fittedH, sample.h);
   return {
-    cols: cols,
-    rows: rows,
-    cell: cell,
-    x: field.x + (field.w - gridW) / 2,
-    y: field.y + padY,
-    w: gridW,
-    h: gridH,
-    r: Math.max(12, Math.min(18, cell * 0.32))
+    board: { x: boardX, y: fittedY, w: boardW, h: fittedH },
+    sample: sample,
+    grid: {
+      cols: cols,
+      rows: rows,
+      cell: cell,
+      x: boardX + (boardW - gridW) / 2,
+      y: fittedY + (fittedH - gridH) / 2,
+      w: gridW,
+      h: gridH,
+      r: Math.max(4, Math.min(14, cell * 0.42))
+    }
   };
+}
+
+function wallGrid(field, max, spec) {
+  spec = spec || {};
+  var cols = spec.cols || 10;
+  var rows = spec.rows || Math.max(1, Math.ceil((max || 120) / cols));
+  if (!spec.rows && !max) rows = 12;
+  return wallLayout(field, cols, rows, false).grid;
 }
 
 function cellCenter(grid, col, row) {
@@ -1822,7 +1902,10 @@ function snapWall(park) {
   var next = [];
   (park.placed || []).forEach(function (b) {
     var cell = (typeof b.col === 'number' && typeof b.row === 'number')
-      ? { col: b.col, row: b.row }
+      ? {
+        col: clamp(Math.floor(b.col), 0, grid.cols - 1),
+        row: clamp(Math.floor(b.row), 0, grid.rows - 1)
+      }
       : nearestCell(grid, b.x, b.y);
     var key = cellKey(cell.col, cell.row);
     if (used[key]) {
@@ -1854,7 +1937,10 @@ function snapWall(park) {
 
 function createWall(field, record, config) {
   var parkCfg = (config && config.park) || {};
-  var max = parkCfg.wallMax || 36;
+  var cols = parkCfg.wallCols || 10;
+  var rows = parkCfg.wallRows || 12;
+  var max = parkCfg.wallMax || (cols * rows);
+  var layout = wallLayout(field, cols, rows);
   var park = {
     kind: 'wall',
     field: field,
@@ -1862,9 +1948,22 @@ function createWall(field, record, config) {
     placed: ((record && record.wall) || []).slice(),
     max: max,
     colors: ((config && config.colors) || []).map(function (c) { return c.id; }),
-    grid: wallGrid(field, max)
+    paintColor: (record && record.paintColor) || 'blue',
+    walls: ((record && record.walls) || []).map(function (page) { return (page || []).slice(); }),
+    viewAlbum: -1,
+    albumPage: 0,
+    board: layout.board,
+    sample: layout.sample,
+    grid: layout.grid,
+    stroke: null
   };
+  if (park.colors.indexOf(park.paintColor) < 0) park.paintColor = park.colors[0] || 'blue';
   snapWall(park);
+  park.walls = park.walls.map(function (page) {
+    var view = { grid: park.grid, placed: (page || []).slice() };
+    snapWall(view);
+    return view.placed;
+  });
   return park;
 }
 
@@ -2007,7 +2106,11 @@ function pointerDown(park, x, y) {
     if (dx * dx + dy * dy <= (park.br + 10) * (park.br + 10)) park.dragging = true;
     return;
   }
-  if (park.kind === 'wall') placeSticker(park, x, y);
+  if (park.kind === 'wall') beginWallStroke(park, x, y);
+}
+
+function wallFull(park) {
+  return !!(park && park.kind === 'wall' && park.placed.length >= park.max);
 }
 
 function pointerMove(park, x, y) {
@@ -2020,11 +2123,14 @@ function pointerMove(park, x, y) {
   if (park.kind === 'drag' && park.dragging) {
     park.bx = x;
     park.by = y;
+    return;
   }
+  if (park.kind === 'wall' && park.stroke) applyWallStroke(park, x, y);
 }
 
 function pointerUp(park, now) {
   if (!park) return;
+  if (park.kind === 'wall') park.stroke = null;
   if (park.kind === 'blow' && park.holding) releaseBlow(park, now || Date.now());
   if (park.kind === 'burst') park.holding = false;
   if (park.kind === 'drag' && park.dragging) {
@@ -2040,42 +2146,119 @@ function pointerUp(park, now) {
 }
 
 function findPlacedAt(park, x, y) {
+  var grid = park.grid;
+  if (grid && x >= grid.x && x <= grid.x + grid.w && y >= grid.y && y <= grid.y + grid.h) {
+    var cell = nearestCell(grid, x, y);
+    for (var n = 0; n < (park.placed || []).length; n++) {
+      if (park.placed[n].col === cell.col && park.placed[n].row === cell.row) return n;
+    }
+    return -1;
+  }
   var list = park.placed || [];
   for (var i = list.length - 1; i >= 0; i--) {
     var b = list[i];
     var dx = x - b.x;
     var dy = y - b.y;
-    if (dx * dx + dy * dy <= (b.r + 6) * (b.r + 6)) return i;
+    if (dx * dx + dy * dy <= (b.r + 4) * (b.r + 4)) return i;
   }
   return -1;
 }
 
+function paintColorOf(park) {
+  var colors = park.colors && park.colors.length ? park.colors : ['blue'];
+  return park.paintColor && colors.indexOf(park.paintColor) >= 0 ? park.paintColor : colors[0];
+}
+
+function placeOnCell(park, col, row, colorId) {
+  if (park.stickers <= 0 || park.placed.length >= park.max) return false;
+  var used = occupiedMap(park.placed);
+  if (used[cellKey(col, row)]) return false;
+  var pos = cellCenter(park.grid, col, row);
+  park.placed.push({
+    x: pos.x,
+    y: pos.y,
+    r: park.grid.r,
+    colorId: colorId,
+    col: col,
+    row: row
+  });
+  park.stickers -= 1;
+  return true;
+}
+
 function placeSticker(park, x, y) {
-  if (!park || park.kind !== 'wall') return false;
+  if (!park || park.kind !== 'wall' || park.viewAlbum !== -1) return false;
   var hit = findPlacedAt(park, x, y);
   if (hit >= 0) {
+    var current = park.placed[hit];
+    var paint = paintColorOf(park);
+    if (current.colorId !== paint) {
+      current.colorId = paint;
+      return true;
+    }
     park.placed.splice(hit, 1);
     park.stickers += 1;
     return true;
   }
-  if (park.stickers <= 0 || park.placed.length >= park.max) return false;
   var grid = park.grid || wallGrid(park.field, park.max);
   park.grid = grid;
   if (x < grid.x || x > grid.x + grid.w || y < grid.y || y > grid.y + grid.h) return false;
   var cell = nearestCell(grid, x, y);
-  var used = occupiedMap(park.placed);
-  if (used[cellKey(cell.col, cell.row)]) return false;
-  var pos = cellCenter(grid, cell.col, cell.row);
-  var colors = park.colors.length ? park.colors : ['blue'];
-  park.placed.push({
-    x: pos.x,
-    y: pos.y,
-    r: grid.r,
-    colorId: colors[park.placed.length % colors.length],
-    col: cell.col,
-    row: cell.row
-  });
-  park.stickers -= 1;
+  return placeOnCell(park, cell.col, cell.row, paintColorOf(park));
+}
+
+function beginWallStroke(park, x, y) {
+  park.stroke = null;
+  if (!park || park.viewAlbum !== -1) return false;
+  var hit = findPlacedAt(park, x, y);
+  var paint = paintColorOf(park);
+  if (hit >= 0) {
+    park.stroke = park.placed[hit].colorId === paint ? 'erase' : 'recolor';
+  } else {
+    park.stroke = 'paint';
+  }
+  return placeSticker(park, x, y);
+}
+
+function applyWallStroke(park, x, y) {
+  if (!park || park.kind !== 'wall' || park.viewAlbum !== -1 || !park.stroke) return false;
+  var grid = park.grid;
+  if (!grid || x < grid.x || x > grid.x + grid.w || y < grid.y || y > grid.y + grid.h) return false;
+  var cell = nearestCell(grid, x, y);
+  var hit = findPlacedAt(park, cellCenter(grid, cell.col, cell.row).x, cellCenter(grid, cell.col, cell.row).y);
+  var paint = paintColorOf(park);
+  if (park.stroke === 'erase') {
+    if (hit < 0) return false;
+    park.placed.splice(hit, 1);
+    park.stickers += 1;
+    return true;
+  }
+  if (hit >= 0) {
+    if (park.placed[hit].colorId === paint) return false;
+    park.placed[hit].colorId = paint;
+    return true;
+  }
+  if (park.stroke === 'recolor') return false;
+  return placeOnCell(park, cell.col, cell.row, paint);
+}
+
+function clearWall(park) {
+  if (!park || park.kind !== 'wall' || park.viewAlbum !== -1 || !park.placed.length) return false;
+  park.stickers += park.placed.length;
+  park.placed = [];
+  return true;
+}
+
+function archiveWall(park) {
+  if (!park || park.kind !== 'wall' || park.viewAlbum !== -1 || !park.placed.length) return false;
+  park.walls = park.walls || [];
+  if (park.walls.length >= 20) park.walls.shift();
+  park.walls.push(park.placed.map(function (item) {
+    return { x: item.x, y: item.y, r: item.r, colorId: item.colorId, col: item.col, row: item.row };
+  }));
+  park.stickers += park.placed.length;
+  park.placed = [];
+  park.viewAlbum = -2;
   return true;
 }
 
@@ -2086,12 +2269,18 @@ module.exports = {
   createDrag: createDrag,
   createWall: createWall,
   wallGrid: wallGrid,
+  wallLayout: wallLayout,
+  heartCells: heartCells,
+  snapWall: snapWall,
   parkTimeLeft: parkTimeLeft,
   updatePark: updatePark,
   pointerDown: pointerDown,
   pointerMove: pointerMove,
   pointerUp: pointerUp,
   placeSticker: placeSticker,
+  wallFull: wallFull,
+  clearWall: clearWall,
+  archiveWall: archiveWall,
   releaseBlow: releaseBlow
 };
 
@@ -2711,7 +2900,7 @@ function hudLayout(width, safeTop, menuButton, mode) {
   var btnH = 26;
   var hasSub = mode === 'relax' || mode === 'park' || mode === 'wall';
   var panelY = btnY + btnH + 10 + (hasSub ? 18 : 0);
-  var panelH = mode === 'stage' ? 148 : 68;
+  var panelH = mode === 'stage' ? 148 : (mode === 'wall' ? 60 : 68);
   return {
     pad: pad,
     headerY: headerY,
@@ -2821,8 +3010,12 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
   ctx.font = '500 12px sans-serif';
   var sub = info.mode === 'relax' ? '放松戳，不计进度'
     : (info.mode === 'park' ? (info.parkHint || '')
-      : (info.mode === 'wall' ? (wallTitleOnRow ? '手指点空格子贴上，再点可取下' : '贴纸墙 · 点空格子贴上，再点可取下') : ''));
-  if (sub) ctx.fillText(sub, pad, layout.subY);
+      : (info.mode === 'wall' ? (info.wallHint || (wallTitleOnRow ? '选颜色后点格子拼形状' : '贴纸墙 · 选颜色拼形状')) : ''));
+  if (sub) {
+    var subFitWall = fitText(ctx, sub, Math.max(80, width - pad * 2), 12, 10, '500');
+    ctx.font = '500 ' + subFitWall.size + 'px sans-serif';
+    ctx.fillText(subFitWall.text, pad, layout.subY);
+  }
 
   // 面板：闯关/解压=倒计时+进度条；无尽=统计三栏
   var panelY = layout.panelY, panelH = layout.panelH, panelW = width - pad * 2;
@@ -2887,13 +3080,15 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     ctx.textAlign = 'left';
     ctx.fillStyle = theme.textMuted;
     ctx.font = '400 11px sans-serif';
-    ctx.fillText('剩余贴纸', pad + 16, panelY + 20);
+    ctx.fillText(info.viewAlbum === -2 ? '收藏册' : (info.viewAlbum >= 0 ? '收藏' : '剩余贴纸'), pad + 16, panelY + 20);
     ctx.fillStyle = theme.star;
     ctx.font = '700 26px sans-serif';
-    ctx.fillText(String(info.stickers || 0), pad + 16, panelY + 45);
+    ctx.fillText(info.viewAlbum === -2
+      ? String(info.albumCount || 0)
+      : (info.viewAlbum >= 0 ? ((info.viewAlbum + 1) + '/' + (info.albumCount || 1)) : String(info.stickers || 0)), pad + 16, panelY + 42);
     ctx.fillStyle = theme.textMuted;
     ctx.font = '500 11px sans-serif';
-    ctx.fillText(info.stickers ? '点空格子贴上，再点可取下' : (info.stickerAd ? '看广告可领3张贴纸' : '闯关时点开礼物泡泡可收集'), pad + 110, panelY + 40);
+    ctx.fillText(info.wallHintShort || (info.stickers ? '选颜色，点格子拼出形状' : (info.stickerAd ? '看广告可领3张贴纸' : '闯关时点开礼物泡泡可收集')), pad + 110, panelY + 40);
   } else {
     // 闯关：倒计时 + 进度条 + 任务说明
     ctx.textAlign = 'left';
@@ -3408,38 +3603,194 @@ function drawDragPark(ctx, park, theme, now, colorOf) {
   }, theme, now, 260);
 }
 
-/** 贴纸墙：浅色底板 + 格子，泡泡按格摆放 */
+function drawWallBoard(ctx, board) {
+  ctx.fillStyle = 'rgba(255,255,255,0.78)';
+  roundRect(ctx, board.x, board.y, board.w, board.h, 18);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(90,169,230,0.18)';
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, board.x, board.y, board.w, board.h, 18);
+  ctx.stroke();
+}
+
+function drawHeartSample(ctx, sample, theme, now, colorOf) {
+  if (!sample) return;
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,255,255,0.86)';
+  roundRect(ctx, sample.x, sample.y, sample.w, sample.h, 16);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,143,179,0.35)';
+  ctx.lineWidth = 1.4;
+  roundRect(ctx, sample.x, sample.y, sample.w, sample.h, 16);
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = theme.primaryDark;
+  ctx.font = '600 11px sans-serif';
+  ctx.fillText('爱心样例', sample.x + sample.w / 2, sample.y + 16);
+
+  var rows = [
+    '..XX.XX..',
+    '.XXXXXXX.',
+    'XXXXXXXXX',
+    'XXXXXXXXX',
+    '.XXXXXXX.',
+    '..XXXXX..',
+    '...XXX...',
+    '....X....'
+  ];
+  var cols = 9;
+  var top = sample.y + 28;
+  var availW = sample.w - 12;
+  var availH = sample.h - 52;
+  var cell = Math.min(availW / cols, availH / rows.length);
+  var gridW = cell * cols;
+  var gridH = cell * rows.length;
+  var ox = sample.x + (sample.w - gridW) / 2;
+  var oy = top + Math.max(0, (availH - gridH) / 2);
+  var heart = colorOf('red') || {};
+  ctx.fillStyle = heart.solid || '#FF6B6B';
+  for (var r = 0; r < rows.length; r++) {
+    for (var c = 0; c < cols; c++) {
+      if (rows[r].charAt(c) !== 'X') continue;
+      ctx.beginPath();
+      ctx.arc(ox + c * cell + cell / 2, oy + r * cell + cell / 2, Math.max(2.2, cell * 0.38), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '500 10px sans-serif';
+  ctx.fillText('可照着拼', sample.x + sample.w / 2, sample.y + sample.h - 14);
+  ctx.restore();
+}
+
+/** 贴纸墙：细格子画板 + 旁边爱心样例 */
 function drawWall(ctx, park, theme, now, colorOf) {
   if (!park) return;
   var field = park.field;
   var grid = park.grid;
+  var board = park.board || {
+    x: field.x + 14,
+    y: field.y + 6,
+    w: field.w - 28,
+    h: Math.max(160, field.h - 12)
+  };
   ctx.save();
-  ctx.fillStyle = 'rgba(255,255,255,0.78)';
-  roundRect(ctx, field.x + 14, field.y + 6, field.w - 28, field.h - 58, 20);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(90,169,230,0.18)';
-  ctx.lineWidth = 1.5;
-  roundRect(ctx, field.x + 14, field.y + 6, field.w - 28, field.h - 58, 20);
-  ctx.stroke();
+  drawWallBoard(ctx, board);
   if (grid) {
+    var slotR = Math.max(2.2, grid.cell * 0.22);
     for (var r = 0; r < grid.rows; r++) {
       for (var c = 0; c < grid.cols; c++) {
         var cx = grid.x + c * grid.cell + grid.cell / 2;
         var cy = grid.y + r * grid.cell + grid.cell / 2;
         ctx.beginPath();
-        ctx.fillStyle = 'rgba(90,169,230,0.10)';
-        ctx.arc(cx, cy, Math.max(10, grid.r + 4), 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(90,169,230,0.12)';
+        ctx.arc(cx, cy, slotR, 0, Math.PI * 2);
         ctx.fill();
       }
     }
   }
   ctx.restore();
-  park.placed.forEach(function (b) {
+  (park.placed || []).forEach(function (b) {
     drawBubble(ctx, {
       x: b.x, y: b.y, r: b.r, state: 'floating',
       color: colorOf(b.colorId)
     }, theme, now, 260);
   });
+  if (park.sample && park.sample.w && park.viewAlbum === -1) drawHeartSample(ctx, park.sample, theme, now, colorOf);
+}
+
+function albumPageSize(field) {
+  return field && field.w >= 360 ? 9 : 6;
+}
+
+function albumThumbRect(field, index, count) {
+  var cols = field.w >= 360 ? 3 : 2;
+  var gap = 10;
+  var pad = 16;
+  var areaX = field.x + pad;
+  var areaY = field.y + 8;
+  var areaW = field.w - pad * 2;
+  var rows = Math.ceil(Math.max(1, count) / cols);
+  var cellW = (areaW - gap * (cols - 1)) / cols;
+  var cellH = Math.max(72, Math.min(cellW + 18, (field.h - 56 - gap * (rows - 1)) / Math.max(1, rows)));
+  var col = index % cols;
+  var row = Math.floor(index / cols);
+  return {
+    x: areaX + col * (cellW + gap),
+    y: areaY + row * (cellH + gap),
+    w: cellW,
+    h: cellH
+  };
+}
+
+function drawMiniShape(ctx, rect, placed, grid, theme, now, colorOf) {
+  var cols = (grid && grid.cols) || 10;
+  var rows = (grid && grid.rows) || 12;
+  var pad = 8;
+  var cell = Math.min((rect.w - pad * 2) / cols, (rect.h - pad * 2 - 16) / rows);
+  var gridW = cell * cols;
+  var gridH = cell * rows;
+  var ox = rect.x + (rect.w - gridW) / 2;
+  var oy = rect.y + 6;
+  (placed || []).forEach(function (b) {
+    var col = typeof b.col === 'number' ? b.col : 0;
+    var row = typeof b.row === 'number' ? b.row : 0;
+    var color = colorOf(b.colorId) || {};
+    ctx.beginPath();
+    ctx.fillStyle = color.solid || '#57B7F4';
+    ctx.arc(ox + col * cell + cell / 2, oy + row * cell + cell / 2, Math.max(2, cell * 0.38), 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '500 10px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText((placed && placed.length ? placed.length : 0) + ' 格', rect.x + rect.w / 2, rect.y + rect.h - 10);
+}
+
+/** 收藏册：缩略图点进去看拼好的形状 */
+function drawAlbum(ctx, park, theme, now, colorOf) {
+  if (!park) return { thumbs: [] };
+  var field = park.field;
+  var walls = park.walls || [];
+  var thumbs = [];
+  ctx.save();
+  if (!walls.length) {
+    ctx.fillStyle = 'rgba(255,255,255,0.78)';
+    roundRect(ctx, field.x + 16, field.y + 24, field.w - 32, 120, 18);
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = theme.text;
+    ctx.font = '600 15px sans-serif';
+    ctx.fillText('还没有收藏', field.x + field.w / 2, field.y + 68);
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = '500 12px sans-serif';
+    ctx.fillText('拼好形状后，点收藏就会出现在这里', field.x + field.w / 2, field.y + 96);
+    ctx.restore();
+    return { thumbs: thumbs };
+  }
+  var pageSize = albumPageSize(field);
+  var pageCount = Math.max(1, Math.ceil(walls.length / pageSize));
+  var page = Math.max(0, Math.min(pageCount - 1, park.albumPage || 0));
+  park.albumPage = page;
+  var start = page * pageSize;
+  var shown = walls.slice(start, start + pageSize);
+  shown.forEach(function (item, i) {
+    var rect = albumThumbRect(field, i, shown.length);
+    thumbs.push({ rect: rect, index: start + i });
+    ctx.fillStyle = 'rgba(255,255,255,0.86)';
+    roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(90,169,230,0.2)';
+    ctx.lineWidth = 1.2;
+    roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 14);
+    ctx.stroke();
+    drawMiniShape(ctx, rect, item, park.grid, theme, now, colorOf);
+  });
+  ctx.restore();
+  return { thumbs: thumbs, page: page, pageCount: pageCount };
 }
 
 /** 通关奖励演出：皮肤泡泡散开，名字浮出 */
@@ -3507,6 +3858,8 @@ module.exports = {
   drawPopPark: drawPopPark,
   drawDragPark: drawDragPark,
   drawWall: drawWall,
+  drawAlbum: drawAlbum,
+  albumPageSize: albumPageSize,
   drawRewardFx: drawRewardFx
 };
 
@@ -3600,13 +3953,25 @@ function hudMode() {
 }
 
 function canOfferStickerAd() {
-  return mode === 'wall' && park && park.kind === 'wall' && park.stickers <= 0 && platform.canShowRewarded(config.ads);
+  return mode === 'wall' && park && park.kind === 'wall' && park.viewAlbum === -1
+    && park.stickers <= 0 && !parkLogic.wallFull(park) && platform.canShowRewarded(config.ads);
+}
+
+function wallHint() {
+  if (!park || park.kind !== 'wall') return '';
+  if (park.viewAlbum === -2) return '点一张收藏，就能看完整形状';
+  if (park.viewAlbum >= 0) return '正在看收藏，可翻页或回到拼图';
+  if (parkLogic.wallFull(park)) return '格子用完了，可改颜色，满意后点收藏';
+  return '对照样例，选颜色后点格子或拖着拼';
 }
 
 function playField() {
   var layout = render.hudLayout(sys.width, sys.safeTop, sys.menuButton, hudMode());
   var top = layout.bottom + 8;
-  var bottomReserve = (hudMode() === 'wall' && platform.canShowRewarded(config.ads)) ? 112 : 60;
+  var wallStickers = park && park.kind === 'wall' ? park.stickers : (record.stickers || 0);
+  var wallPainting = !park || park.kind !== 'wall' || park.viewAlbum === -1;
+  var wallNeedAd = hudMode() === 'wall' && wallPainting && wallStickers <= 0 && platform.canShowRewarded(config.ads);
+  var bottomReserve = hudMode() === 'wall' ? (wallNeedAd ? 156 : 112) : 60;
   return {
     x: 0,
     y: top,
@@ -3650,15 +4015,57 @@ function startPark(kind) {
 function startWall() {
   screen = 'wall'; mode = 'wall';
   park = parkLogic.createWall(playField(), record, config);
+  if (park) park.needAdLayout = canOfferStickerAd();
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null;
+}
+
+function refreshWall(viewAlbum, albumPage) {
+  startWall();
+  if (park && typeof viewAlbum === 'number') park.viewAlbum = viewAlbum;
+  if (park && typeof albumPage === 'number') park.albumPage = albumPage;
+}
+
+function syncWallLayout() {
+  if (!park || park.kind !== 'wall' || park.viewAlbum !== -1) return;
+  var needAd = canOfferStickerAd();
+  if (!!park.needAdLayout === !!needAd) return;
+  saveWall();
+  refreshWall(-1);
 }
 
 function saveWall() {
   if (!park || park.kind !== 'wall') return;
   record.stickers = park.stickers;
   record.wall = park.placed.slice();
+  record.walls = (park.walls || []).map(function (page) { return (page || []).slice(); });
+  record.paintColor = park.paintColor || 'blue';
   platform.setStorage(config.storage.record, record);
+}
+
+function clearCurrentWall() {
+  if (!parkLogic.clearWall(park)) return;
+  saveWall();
+  syncWallLayout();
+  skinTip = { text: '墙已清空，贴纸都收回来了', born: Date.now(), duration: 1600 };
+}
+
+function archiveCurrentWall() {
+  if (!park || !park.placed.length) {
+    skinTip = { text: '先拼一个形状，再点收藏', born: Date.now(), duration: 1600 };
+    return;
+  }
+  var replacing = park.walls && park.walls.length >= 20;
+  if (!parkLogic.archiveWall(park)) return;
+  saveWall();
+  var pageSize = render.albumPageSize(park.field);
+  var lastPage = Math.max(0, Math.ceil((park.walls.length || 1) / pageSize) - 1);
+  refreshWall(-2, lastPage);
+  skinTip = {
+    text: replacing ? '收藏册已满，最早一张已替换' : '已收进收藏册，贴纸收回来了',
+    born: Date.now(),
+    duration: 1800
+  };
 }
 
 function colorOf(id) {
@@ -3798,6 +4205,7 @@ function watchStickerAd() {
     var n = Math.max(1, Math.round((config.ads && config.ads.stickerReward) || 3));
     park.stickers += n;
     saveWall();
+    refreshWall(-1);
     skinTip = { text: '贴纸 +' + n, born: Date.now(), duration: 1400 };
   });
 }
@@ -3883,11 +4291,22 @@ function buildParkHud(now) {
 }
 
 function buildWallHud() {
+  var albumCount = park && park.walls ? park.walls.length : ((record.walls && record.walls.length) || 0);
   return {
     mode: 'wall',
     stickers: park ? park.stickers : (record.stickers || 0),
     skinName: activeSkin() ? activeSkin().name : '',
-    stickerAd: canOfferStickerAd()
+    stickerAd: canOfferStickerAd(),
+    wallHint: wallHint(),
+    wallHintShort: park && park.viewAlbum === -2
+      ? '点缩略图查看形状'
+      : (park && park.viewAlbum >= 0
+        ? '翻看已收藏的形状'
+        : (park && parkLogic.wallFull(park)
+          ? '可改颜色，满意后收藏'
+          : (park && park.stickers ? '对照样例，自由拼形状' : (canOfferStickerAd() ? '看广告可领3张贴纸' : '闯关时点开礼物泡泡可收集')))),
+    viewAlbum: park ? park.viewAlbum : -1,
+    albumCount: albumCount
   };
 }
 
@@ -3919,7 +4338,30 @@ function draw(now) {
     render.drawRipples(ctx, ripples, theme, now);
     render.drawParticles(ctx, particles, theme, now);
   } else if (mode === 'wall' && park) {
-    render.drawWall(ctx, park, theme, now, colorOf);
+    if (park.viewAlbum === -2) {
+      var album = render.drawAlbum(ctx, park, theme, now, colorOf);
+      (album.thumbs || []).forEach(function (thumb) {
+        buttons.push({ rect: thumb.rect, action: 'wall-album-open', index: thumb.index });
+      });
+      park.albumPageCount = album.pageCount || 1;
+    } else {
+      var wallView = park;
+      if (park.viewAlbum >= 0 && park.walls[park.viewAlbum]) {
+        var viewLayout = parkLogic.wallLayout(park.field, park.grid.cols, park.grid.rows, false);
+        wallView = {
+          kind: 'wall',
+          field: park.field,
+          board: viewLayout.board,
+          grid: viewLayout.grid,
+          max: park.max,
+          colors: park.colors,
+          placed: park.walls[park.viewAlbum].slice(),
+          viewAlbum: park.viewAlbum
+        };
+        parkLogic.snapWall(wallView);
+      }
+      render.drawWall(ctx, wallView, theme, now, colorOf);
+    }
   }
 
   // 泡泡
@@ -3984,15 +4426,81 @@ function draw(now) {
     if (spanel.wallButton) buttons.push({ rect: spanel.wallButton, action: 'wall' });
   }
 
-  if (mode === 'wall' && !modal && screen === 'wall') {
-    var wallBtn = { x: sys.width / 2 - 78, y: sys.height - sys.safeBottom - 56, w: 156, h: 40 };
-    if (canOfferStickerAd()) {
-      var adBtn = { x: sys.width / 2 - 96, y: wallBtn.y - 48, w: 192, h: 40 };
-      render.drawButton(ctx, theme, adBtn, '看广告领3张贴纸', 'primary');
-      buttons.push({ rect: adBtn, action: 'wall-ad' });
-      render.drawButton(ctx, theme, wallBtn, '返回游戏', 'ghost');
-    } else {
-      render.drawButton(ctx, theme, wallBtn, '返回游戏', 'primary');
+  if (mode === 'wall' && !modal && screen === 'wall' && park) {
+    var painting = park.viewAlbum === -1;
+    var viewingPiece = park.viewAlbum >= 0;
+    var btnY = sys.height - sys.safeBottom - 56;
+    var wallBtn = { x: sys.width - 92, y: btnY, w: 80, h: 40 };
+    if (painting) {
+      var colors = config.colors || [];
+      var dot = 22;
+      var gap = 8;
+      var rowW = colors.length * dot + (colors.length - 1) * gap;
+      var rowX = sys.width / 2 - rowW / 2;
+      var rowY = btnY - 40;
+      colors.forEach(function (c, i) {
+        var rect = { x: rowX + i * (dot + gap), y: rowY, w: dot, h: dot };
+        ctx.beginPath();
+        ctx.fillStyle = c.solid;
+        ctx.arc(rect.x + dot / 2, rect.y + dot / 2, 9, 0, Math.PI * 2);
+        ctx.fill();
+        if (park.paintColor === c.id) {
+          ctx.strokeStyle = theme.primaryDark;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(rect.x + dot / 2, rect.y + dot / 2, 11, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        buttons.push({ rect: rect, action: 'wall-color', colorId: c.id });
+      });
+      if (canOfferStickerAd()) {
+        var adBtn = { x: sys.width / 2 - 96, y: btnY - 88, w: 192, h: 40 };
+        render.drawButton(ctx, theme, adBtn, '看广告领3张贴纸', 'primary');
+        buttons.push({ rect: adBtn, action: 'wall-ad' });
+      }
+      var clearBtn = { x: 12, y: btnY, w: 58, h: 40 };
+      var saveBtn = { x: 76, y: btnY, w: 58, h: 40 };
+      var albumBtn = { x: 140, y: btnY, w: 70, h: 40 };
+      wallBtn = { x: sys.width - 92, y: btnY, w: 80, h: 40 };
+      if (sys.width < 360) {
+        clearBtn.w = 52;
+        saveBtn = { x: 68, y: btnY, w: 52, h: 40 };
+        albumBtn = { x: 124, y: btnY, w: 64, h: 40 };
+        wallBtn = { x: sys.width - 84, y: btnY, w: 72, h: 40 };
+      }
+      render.drawButton(ctx, theme, clearBtn, '清空', 'ghost');
+      render.drawButton(ctx, theme, saveBtn, '收藏', park.placed.length ? 'primary' : 'ghost');
+      render.drawButton(ctx, theme, albumBtn, '收藏册', 'ghost');
+      render.drawButton(ctx, theme, wallBtn, '返回', 'ghost');
+      buttons.push({ rect: clearBtn, action: 'wall-clear' });
+      buttons.push({ rect: saveBtn, action: 'wall-archive' });
+      buttons.push({ rect: albumBtn, action: 'wall-album' });
+    } else if (park.viewAlbum === -2) {
+      wallBtn = { x: sys.width - 84, y: btnY, w: 72, h: 40 };
+      var backPaintBtn = { x: 12, y: btnY, w: sys.width - 108, h: 40 };
+      render.drawButton(ctx, theme, backPaintBtn, '回到拼图', 'primary');
+      buttons.push({ rect: backPaintBtn, action: 'wall-album-back' });
+      render.drawButton(ctx, theme, wallBtn, '返回', 'ghost');
+      if ((park.albumPageCount || 1) > 1) {
+        var prevPageBtn = { x: 12, y: btnY - 48, w: 84, h: 40 };
+        var nextPageBtn = { x: sys.width - 96, y: btnY - 48, w: 84, h: 40 };
+        render.drawButton(ctx, theme, prevPageBtn, '上一页', 'ghost');
+        render.drawButton(ctx, theme, nextPageBtn, '下一页', 'ghost');
+        buttons.push({ rect: prevPageBtn, action: 'wall-album-page-prev' });
+        buttons.push({ rect: nextPageBtn, action: 'wall-album-page-next' });
+      }
+    } else if (viewingPiece) {
+      var prevBtn = { x: 12, y: btnY, w: 64, h: 40 };
+      var nextBtn = { x: 80, y: btnY, w: 64, h: 40 };
+      var galleryBtn = { x: 148, y: btnY, w: 64, h: 40 };
+      wallBtn = { x: sys.width - 84, y: btnY, w: 72, h: 40 };
+      render.drawButton(ctx, theme, prevBtn, '上一张', 'ghost');
+      render.drawButton(ctx, theme, nextBtn, '下一张', 'ghost');
+      render.drawButton(ctx, theme, galleryBtn, '收藏册', 'primary');
+      render.drawButton(ctx, theme, wallBtn, '返回', 'ghost');
+      buttons.push({ rect: prevBtn, action: 'wall-album-prev' });
+      buttons.push({ rect: nextBtn, action: 'wall-album-next' });
+      buttons.push({ rect: galleryBtn, action: 'wall-album' });
     }
     buttons.push({ rect: wallBtn, action: 'wall-done' });
   }
@@ -4021,8 +4529,15 @@ function onPointerStart(x, y) {
         return;
       }
     }
+    var wasFull = mode === 'wall' && parkLogic.wallFull(park);
     parkLogic.pointerDown(park, x, y);
-    if (mode === 'wall') saveWall();
+    if (mode === 'wall') {
+      saveWall();
+      syncWallLayout();
+      if (!wasFull && parkLogic.wallFull(park)) {
+        skinTip = { text: '格子用完了，还可以改颜色或收藏', born: Date.now(), duration: 2000 };
+      }
+    }
     return;
   }
   onTap(x, y);
@@ -4036,6 +4551,10 @@ function onPointerMove(x, y) {
 function onPointerEnd(x, y) {
   if ((mode === 'park' || mode === 'wall') && park) {
     parkLogic.pointerUp(park, Date.now());
+    if (mode === 'wall') {
+      saveWall();
+      syncWallLayout();
+    }
     if (mode === 'park' && park.kind === 'blow') platform.playPop();
   }
 }
@@ -4093,6 +4612,38 @@ function onTap(x, y) {
       if (act === 'skins') { screen = 'skins'; return; }
       if (act === 'wall-done') { saveWall(); park = null; startStage(record.cleared); return; }
       if (act === 'wall-ad') { watchStickerAd(); return; }
+      if (act === 'wall-color') {
+        park.paintColor = buttons[b].colorId;
+        saveWall();
+        return;
+      }
+      if (act === 'wall-clear') { clearCurrentWall(); return; }
+      if (act === 'wall-archive') { archiveCurrentWall(); return; }
+      if (act === 'wall-album') {
+        park.viewAlbum = -2;
+        return;
+      }
+      if (act === 'wall-album-open') {
+        park.viewAlbum = buttons[b].index;
+        return;
+      }
+      if (act === 'wall-album-back') { park.viewAlbum = -1; return; }
+      if (act === 'wall-album-prev') {
+        if (park.viewAlbum > 0) park.viewAlbum -= 1;
+        return;
+      }
+      if (act === 'wall-album-next') {
+        if (park.walls && park.viewAlbum < park.walls.length - 1) park.viewAlbum += 1;
+        return;
+      }
+      if (act === 'wall-album-page-prev') {
+        if ((park.albumPage || 0) > 0) park.albumPage -= 1;
+        return;
+      }
+      if (act === 'wall-album-page-next') {
+        if ((park.albumPage || 0) < (park.albumPageCount || 1) - 1) park.albumPage += 1;
+        return;
+      }
     }
   }
 
@@ -4227,6 +4778,12 @@ function resize() {
   }
   if (stageState) stageState.game.field = playField();
   if (endlessGame) endlessGame.field = playField();
+  if (mode === 'wall' && park && park.kind === 'wall') {
+    var viewAlbum = park.viewAlbum;
+    var albumPage = park.albumPage || 0;
+    saveWall();
+    refreshWall(viewAlbum, albumPage);
+  }
 }
 
 function sharePayload() {

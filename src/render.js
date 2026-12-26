@@ -246,7 +246,7 @@ function hudLayout(width, safeTop, menuButton, mode) {
   var btnH = 26;
   var hasSub = mode === 'relax' || mode === 'park' || mode === 'wall';
   var panelY = btnY + btnH + 10 + (hasSub ? 18 : 0);
-  var panelH = mode === 'stage' ? 148 : 68;
+  var panelH = mode === 'stage' ? 148 : (mode === 'wall' ? 60 : 68);
   return {
     pad: pad,
     headerY: headerY,
@@ -356,8 +356,12 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
   ctx.font = '500 12px sans-serif';
   var sub = info.mode === 'relax' ? '放松戳，不计进度'
     : (info.mode === 'park' ? (info.parkHint || '')
-      : (info.mode === 'wall' ? (wallTitleOnRow ? '手指点空格子贴上，再点可取下' : '贴纸墙 · 点空格子贴上，再点可取下') : ''));
-  if (sub) ctx.fillText(sub, pad, layout.subY);
+      : (info.mode === 'wall' ? (info.wallHint || (wallTitleOnRow ? '选颜色后点格子拼形状' : '贴纸墙 · 选颜色拼形状')) : ''));
+  if (sub) {
+    var subFitWall = fitText(ctx, sub, Math.max(80, width - pad * 2), 12, 10, '500');
+    ctx.font = '500 ' + subFitWall.size + 'px sans-serif';
+    ctx.fillText(subFitWall.text, pad, layout.subY);
+  }
 
   // 面板：闯关/解压=倒计时+进度条；无尽=统计三栏
   var panelY = layout.panelY, panelH = layout.panelH, panelW = width - pad * 2;
@@ -422,13 +426,15 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     ctx.textAlign = 'left';
     ctx.fillStyle = theme.textMuted;
     ctx.font = '400 11px sans-serif';
-    ctx.fillText('剩余贴纸', pad + 16, panelY + 20);
+    ctx.fillText(info.viewAlbum === -2 ? '收藏册' : (info.viewAlbum >= 0 ? '收藏' : '剩余贴纸'), pad + 16, panelY + 20);
     ctx.fillStyle = theme.star;
     ctx.font = '700 26px sans-serif';
-    ctx.fillText(String(info.stickers || 0), pad + 16, panelY + 45);
+    ctx.fillText(info.viewAlbum === -2
+      ? String(info.albumCount || 0)
+      : (info.viewAlbum >= 0 ? ((info.viewAlbum + 1) + '/' + (info.albumCount || 1)) : String(info.stickers || 0)), pad + 16, panelY + 42);
     ctx.fillStyle = theme.textMuted;
     ctx.font = '500 11px sans-serif';
-    ctx.fillText(info.stickers ? '点空格子贴上，再点可取下' : (info.stickerAd ? '看广告可领3张贴纸' : '闯关时点开礼物泡泡可收集'), pad + 110, panelY + 40);
+    ctx.fillText(info.wallHintShort || (info.stickers ? '选颜色，点格子拼出形状' : (info.stickerAd ? '看广告可领3张贴纸' : '闯关时点开礼物泡泡可收集')), pad + 110, panelY + 40);
   } else {
     // 闯关：倒计时 + 进度条 + 任务说明
     ctx.textAlign = 'left';
@@ -943,38 +949,194 @@ function drawDragPark(ctx, park, theme, now, colorOf) {
   }, theme, now, 260);
 }
 
-/** 贴纸墙：浅色底板 + 格子，泡泡按格摆放 */
+function drawWallBoard(ctx, board) {
+  ctx.fillStyle = 'rgba(255,255,255,0.78)';
+  roundRect(ctx, board.x, board.y, board.w, board.h, 18);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(90,169,230,0.18)';
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, board.x, board.y, board.w, board.h, 18);
+  ctx.stroke();
+}
+
+function drawHeartSample(ctx, sample, theme, now, colorOf) {
+  if (!sample) return;
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,255,255,0.86)';
+  roundRect(ctx, sample.x, sample.y, sample.w, sample.h, 16);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,143,179,0.35)';
+  ctx.lineWidth = 1.4;
+  roundRect(ctx, sample.x, sample.y, sample.w, sample.h, 16);
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = theme.primaryDark;
+  ctx.font = '600 11px sans-serif';
+  ctx.fillText('爱心样例', sample.x + sample.w / 2, sample.y + 16);
+
+  var rows = [
+    '..XX.XX..',
+    '.XXXXXXX.',
+    'XXXXXXXXX',
+    'XXXXXXXXX',
+    '.XXXXXXX.',
+    '..XXXXX..',
+    '...XXX...',
+    '....X....'
+  ];
+  var cols = 9;
+  var top = sample.y + 28;
+  var availW = sample.w - 12;
+  var availH = sample.h - 52;
+  var cell = Math.min(availW / cols, availH / rows.length);
+  var gridW = cell * cols;
+  var gridH = cell * rows.length;
+  var ox = sample.x + (sample.w - gridW) / 2;
+  var oy = top + Math.max(0, (availH - gridH) / 2);
+  var heart = colorOf('red') || {};
+  ctx.fillStyle = heart.solid || '#FF6B6B';
+  for (var r = 0; r < rows.length; r++) {
+    for (var c = 0; c < cols; c++) {
+      if (rows[r].charAt(c) !== 'X') continue;
+      ctx.beginPath();
+      ctx.arc(ox + c * cell + cell / 2, oy + r * cell + cell / 2, Math.max(2.2, cell * 0.38), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '500 10px sans-serif';
+  ctx.fillText('可照着拼', sample.x + sample.w / 2, sample.y + sample.h - 14);
+  ctx.restore();
+}
+
+/** 贴纸墙：细格子画板 + 旁边爱心样例 */
 function drawWall(ctx, park, theme, now, colorOf) {
   if (!park) return;
   var field = park.field;
   var grid = park.grid;
+  var board = park.board || {
+    x: field.x + 14,
+    y: field.y + 6,
+    w: field.w - 28,
+    h: Math.max(160, field.h - 12)
+  };
   ctx.save();
-  ctx.fillStyle = 'rgba(255,255,255,0.78)';
-  roundRect(ctx, field.x + 14, field.y + 6, field.w - 28, field.h - 58, 20);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(90,169,230,0.18)';
-  ctx.lineWidth = 1.5;
-  roundRect(ctx, field.x + 14, field.y + 6, field.w - 28, field.h - 58, 20);
-  ctx.stroke();
+  drawWallBoard(ctx, board);
   if (grid) {
+    var slotR = Math.max(2.2, grid.cell * 0.22);
     for (var r = 0; r < grid.rows; r++) {
       for (var c = 0; c < grid.cols; c++) {
         var cx = grid.x + c * grid.cell + grid.cell / 2;
         var cy = grid.y + r * grid.cell + grid.cell / 2;
         ctx.beginPath();
-        ctx.fillStyle = 'rgba(90,169,230,0.10)';
-        ctx.arc(cx, cy, Math.max(10, grid.r + 4), 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(90,169,230,0.12)';
+        ctx.arc(cx, cy, slotR, 0, Math.PI * 2);
         ctx.fill();
       }
     }
   }
   ctx.restore();
-  park.placed.forEach(function (b) {
+  (park.placed || []).forEach(function (b) {
     drawBubble(ctx, {
       x: b.x, y: b.y, r: b.r, state: 'floating',
       color: colorOf(b.colorId)
     }, theme, now, 260);
   });
+  if (park.sample && park.sample.w && park.viewAlbum === -1) drawHeartSample(ctx, park.sample, theme, now, colorOf);
+}
+
+function albumPageSize(field) {
+  return field && field.w >= 360 ? 9 : 6;
+}
+
+function albumThumbRect(field, index, count) {
+  var cols = field.w >= 360 ? 3 : 2;
+  var gap = 10;
+  var pad = 16;
+  var areaX = field.x + pad;
+  var areaY = field.y + 8;
+  var areaW = field.w - pad * 2;
+  var rows = Math.ceil(Math.max(1, count) / cols);
+  var cellW = (areaW - gap * (cols - 1)) / cols;
+  var cellH = Math.max(72, Math.min(cellW + 18, (field.h - 56 - gap * (rows - 1)) / Math.max(1, rows)));
+  var col = index % cols;
+  var row = Math.floor(index / cols);
+  return {
+    x: areaX + col * (cellW + gap),
+    y: areaY + row * (cellH + gap),
+    w: cellW,
+    h: cellH
+  };
+}
+
+function drawMiniShape(ctx, rect, placed, grid, theme, now, colorOf) {
+  var cols = (grid && grid.cols) || 10;
+  var rows = (grid && grid.rows) || 12;
+  var pad = 8;
+  var cell = Math.min((rect.w - pad * 2) / cols, (rect.h - pad * 2 - 16) / rows);
+  var gridW = cell * cols;
+  var gridH = cell * rows;
+  var ox = rect.x + (rect.w - gridW) / 2;
+  var oy = rect.y + 6;
+  (placed || []).forEach(function (b) {
+    var col = typeof b.col === 'number' ? b.col : 0;
+    var row = typeof b.row === 'number' ? b.row : 0;
+    var color = colorOf(b.colorId) || {};
+    ctx.beginPath();
+    ctx.fillStyle = color.solid || '#57B7F4';
+    ctx.arc(ox + col * cell + cell / 2, oy + row * cell + cell / 2, Math.max(2, cell * 0.38), 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '500 10px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText((placed && placed.length ? placed.length : 0) + ' 格', rect.x + rect.w / 2, rect.y + rect.h - 10);
+}
+
+/** 收藏册：缩略图点进去看拼好的形状 */
+function drawAlbum(ctx, park, theme, now, colorOf) {
+  if (!park) return { thumbs: [] };
+  var field = park.field;
+  var walls = park.walls || [];
+  var thumbs = [];
+  ctx.save();
+  if (!walls.length) {
+    ctx.fillStyle = 'rgba(255,255,255,0.78)';
+    roundRect(ctx, field.x + 16, field.y + 24, field.w - 32, 120, 18);
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = theme.text;
+    ctx.font = '600 15px sans-serif';
+    ctx.fillText('还没有收藏', field.x + field.w / 2, field.y + 68);
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = '500 12px sans-serif';
+    ctx.fillText('拼好形状后，点收藏就会出现在这里', field.x + field.w / 2, field.y + 96);
+    ctx.restore();
+    return { thumbs: thumbs };
+  }
+  var pageSize = albumPageSize(field);
+  var pageCount = Math.max(1, Math.ceil(walls.length / pageSize));
+  var page = Math.max(0, Math.min(pageCount - 1, park.albumPage || 0));
+  park.albumPage = page;
+  var start = page * pageSize;
+  var shown = walls.slice(start, start + pageSize);
+  shown.forEach(function (item, i) {
+    var rect = albumThumbRect(field, i, shown.length);
+    thumbs.push({ rect: rect, index: start + i });
+    ctx.fillStyle = 'rgba(255,255,255,0.86)';
+    roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(90,169,230,0.2)';
+    ctx.lineWidth = 1.2;
+    roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 14);
+    ctx.stroke();
+    drawMiniShape(ctx, rect, item, park.grid, theme, now, colorOf);
+  });
+  ctx.restore();
+  return { thumbs: thumbs, page: page, pageCount: pageCount };
 }
 
 /** 通关奖励演出：皮肤泡泡散开，名字浮出 */
@@ -1042,5 +1204,7 @@ module.exports = {
   drawPopPark: drawPopPark,
   drawDragPark: drawDragPark,
   drawWall: drawWall,
+  drawAlbum: drawAlbum,
+  albumPageSize: albumPageSize,
   drawRewardFx: drawRewardFx
 };

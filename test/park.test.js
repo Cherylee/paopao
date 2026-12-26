@@ -80,12 +80,102 @@ test('拖进光圈：拖进圆圈才得分', function () {
   assert.strictEqual(p.score, 1, '没拖进光圈不得分');
 });
 
+function cellAt(p, col, row) {
+  return {
+    x: p.grid.x + col * p.grid.cell + p.grid.cell / 2,
+    y: p.grid.y + row * p.grid.cell + p.grid.cell / 2
+  };
+}
+
+test('贴纸墙：格子加密成细点阵', function () {
+  var p = park.createWall(field, { stickers: 1, wall: [] }, config);
+  assert.strictEqual(p.grid.cols, 10);
+  assert.strictEqual(p.grid.rows, 12);
+  assert.strictEqual(p.max, 120);
+  assert.ok(p.sample && p.sample.w > 0, '旁边有爱心样例');
+  assert.ok(park.heartCells().length >= 30, '爱心样例有足够格子');
+});
+
 test('贴纸墙：有贴纸才能贴上', function () {
   var p = park.createWall(field, { stickers: 1, wall: [] }, config);
-  assert.ok(park.placeSticker(p, 120, 300));
+  var a = cellAt(p, 2, 3);
+  var b = cellAt(p, 5, 6);
+  assert.ok(park.placeSticker(p, a.x, a.y));
   assert.strictEqual(p.placed.length, 1);
   assert.strictEqual(p.stickers, 0);
-  assert.ok(!park.placeSticker(p, 200, 360), '没有贴纸就不能再贴');
+  assert.ok(!park.placeSticker(p, b.x, b.y), '没有贴纸就不能再贴');
+});
+
+test('贴纸墙：按所选颜色贴上', function () {
+  var p = park.createWall(field, { stickers: 1, wall: [], paintColor: 'purple' }, config);
+  var a = cellAt(p, 2, 3);
+  assert.ok(park.placeSticker(p, a.x, a.y));
+  assert.strictEqual(p.placed[0].colorId, 'purple');
+});
+
+test('贴纸墙：换颜色可改已贴的格子，同色再点取下', function () {
+  var p = park.createWall(field, { stickers: 1, wall: [], paintColor: 'blue' }, config);
+  var a = cellAt(p, 2, 3);
+  var b = cellAt(p, 4, 5);
+  assert.ok(park.placeSticker(p, a.x, a.y));
+  p.paintColor = 'red';
+  var first = p.placed[0];
+  assert.ok(park.placeSticker(p, first.x, first.y), '换色后点贴纸');
+  assert.strictEqual(p.placed[0].colorId, 'red', '已贴贴纸改成所选颜色');
+  assert.strictEqual(p.stickers, 0, '改颜色不消耗新贴纸');
+  assert.ok(park.placeSticker(p, first.x, first.y), '同色再点');
+  assert.strictEqual(p.placed.length, 0, '同色再点会取下');
+  assert.strictEqual(p.stickers, 1);
+  p.stickers = 2;
+  park.placeSticker(p, a.x, a.y);
+  park.placeSticker(p, b.x, b.y);
+  assert.ok(park.clearWall(p), '可以清空重拼');
+  assert.strictEqual(p.placed.length, 0);
+  assert.strictEqual(p.stickers, 2);
+});
+
+test('贴纸墙：拼好形状可收进收藏册，贴纸收回', function () {
+  var p = park.createWall(field, { stickers: 4, wall: [], paintColor: 'red' }, config);
+  var a = cellAt(p, 3, 2);
+  var b = cellAt(p, 4, 2);
+  var c = cellAt(p, 3, 3);
+  assert.ok(park.placeSticker(p, a.x, a.y));
+  assert.ok(park.placeSticker(p, b.x, b.y));
+  assert.ok(park.placeSticker(p, c.x, c.y));
+  var empty = park.createWall(field, { stickers: 2, wall: [] }, config);
+  assert.ok(!park.archiveWall(empty), '空墙不能收藏');
+  assert.ok(park.archiveWall(p), '拼好后可以收藏');
+  assert.strictEqual(p.walls.length, 1);
+  assert.strictEqual(p.walls[0].length, 3);
+  assert.strictEqual(p.placed.length, 0, '收藏后当前墙清空');
+  assert.strictEqual(p.stickers, 4, '收藏后贴纸收回，方便再拼');
+  assert.strictEqual(p.viewAlbum, -2, '收藏后进入收藏册');
+  p.viewAlbum = 0;
+  assert.ok(!park.placeSticker(p, a.x, a.y), '看收藏时不能改墙');
+});
+
+test('贴纸墙：拖动可以连续拼格子', function () {
+  var p = park.createWall(field, { stickers: 3, wall: [], paintColor: 'green' }, config);
+  var a = cellAt(p, 1, 1);
+  var b = cellAt(p, 2, 1);
+  var c = cellAt(p, 3, 1);
+  park.pointerDown(p, a.x, a.y);
+  park.pointerMove(p, b.x, b.y);
+  park.pointerMove(p, c.x, c.y);
+  park.pointerUp(p, 1000);
+  assert.strictEqual(p.placed.length, 3);
+  assert.strictEqual(p.stickers, 0);
+  assert.strictEqual(p.placed[2].colorId, 'green');
+});
+
+test('贴纸墙：超出格子的旧坐标会收进新画板', function () {
+  var p = park.createWall(field, {
+    stickers: 0,
+    wall: [{ x: 40, y: 80, r: 16, colorId: 'blue', col: 18, row: 22 }]
+  }, config);
+  assert.strictEqual(p.placed.length, 1);
+  assert.ok(p.placed[0].col >= 0 && p.placed[0].col < p.grid.cols);
+  assert.ok(p.placed[0].row >= 0 && p.placed[0].row < p.grid.rows);
 });
 
 test('贴纸墙：旧贴纸会归到格子上且不重叠', function () {
@@ -99,7 +189,8 @@ test('贴纸墙：旧贴纸会归到格子上且不重叠', function () {
   assert.strictEqual(p.placed.length, 2);
   assert.ok(p.placed[0].col !== p.placed[1].col || p.placed[0].row !== p.placed[1].row);
   var first = p.placed[0];
-  assert.ok(park.placeSticker(p, first.x, first.y), '点已贴的可以取下');
+  p.paintColor = first.colorId;
+  assert.ok(park.placeSticker(p, first.x, first.y), '点同色贴纸可以取下');
   assert.strictEqual(p.placed.length, 1);
   assert.strictEqual(p.stickers, 3);
 });

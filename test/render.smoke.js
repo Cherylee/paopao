@@ -74,7 +74,12 @@ sizes.forEach(function (sz) {
   render.drawBurstPark(ctx, { cx: 160, cy: 320, minR: 28, maxR: 92, r: 70, holding: true, shake: 0.8, colorIndex: 0, popping: null }, theme, 1000, function () { return config.colors[4]; });
   render.drawPopPark(ctx, { bubbles: [{ x: 80, y: 240, r: 22, colorId: 'green' }] }, theme, 1000, function () { return config.colors[3]; });
   render.drawDragPark(ctx, { tx: 180, ty: 260, tr: 42, bx: 120, by: 420, br: 28, colorId: 'blue' }, theme, 1000, function () { return config.colors[2]; });
-  render.drawWall(ctx, { field: { x: 0, y: 180, w: w, h: 400 }, grid: { cols: 6, rows: 6, cell: 48, x: 24, y: 200, w: 288, h: 288, r: 16 }, placed: [{ x: 80, y: 240, r: 16, colorId: 'red' }] }, theme, 1000, function () { return config.colors[1]; });
+  render.drawWall(ctx, { field: { x: 0, y: 180, w: w, h: 400 }, board: { x: 10, y: 184, w: w - 100, h: 380 }, sample: { x: w - 82, y: 184, w: 70, h: 160 }, grid: { cols: 10, rows: 12, cell: 22, x: 18, y: 200, w: 220, h: 264, r: 8 }, placed: [{ x: 80, y: 240, r: 8, colorId: 'red' }], viewAlbum: -1 }, theme, 1000, function (id) { return id === 'red' ? config.colors[1] : config.colors[0]; });
+  var albumWalls = [];
+  for (var ai = 0; ai < 10; ai++) albumWalls.push([{ col: 2, row: 2, colorId: 'red' }]);
+  var albumDraw = render.drawAlbum(ctx, { field: { x: 0, y: 180, w: w, h: 280 }, grid: { cols: 10, rows: 12 }, albumPage: 1, walls: albumWalls }, theme, 1000, function () { return config.colors[1]; });
+  if (!(albumDraw.pageCount >= 2)) throw new Error('收藏册分页无效 ' + w);
+  if (albumDraw.thumbs.some(function (thumb) { return thumb.rect.h < 70; })) throw new Error('收藏册缩略图过小 ' + w);
   render.drawRewardFx(ctx, w, h, theme, { born: 1000, duration: 1400, title: '通关！', skinName: '森林薄荷', colors: config.colors }, 1400);
   ok('乐园与奖励演出 ' + w + 'x' + h);
   render.drawHud(ctx, w, theme, endlessHud, 20);

@@ -339,6 +339,13 @@ test('normalizeRecord：保留贴纸和贴纸墙', function () {
   assert.strictEqual(rec.stickers, 3);
   assert.strictEqual(rec.wall.length, 1);
   assert.strictEqual(rec.wall[0].colorId, 'blue');
+  var album = logic.normalizeRecord({
+    walls: [[{ x: 40, y: 80, r: 16, colorId: 'red', col: 2, row: 3 }]],
+    paintColor: 'green'
+  });
+  assert.strictEqual(album.walls.length, 1);
+  assert.strictEqual(album.walls[0][0].col, 2);
+  assert.strictEqual(album.paintColor, 'green');
 });
 
 test('specialFromPop：统计金泡泡和礼物泡泡', function () {
