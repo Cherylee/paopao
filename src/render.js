@@ -328,43 +328,44 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     skinButton = { x: sbX, y: lbY, w: sbW, h: lbH };
   }
 
-  // 贴纸墙右侧固定「返回」，避免只靠底部按钮才能回游戏。
+  // 贴纸墙右侧固定「返回」；无尽模式右侧固定「闯关」，一步回到闯关玩法
   var backButton = null;
-  if (info.mode === 'wall') {
-    var backW = 56;
-    backButton = { x: layout.headRight - backW, y: lbY, w: backW, h: lbH };
+  var playButton = null;
+  if (info.mode === 'wall' || info.mode === 'endless') {
+    var exitW = info.mode === 'endless' ? 64 : 56;
+    var exitBtn = { x: layout.headRight - exitW, y: lbY, w: exitW, h: lbH };
     ctx.fillStyle = theme.primary;
-    roundRect(ctx, backButton.x, backButton.y, backButton.w, backButton.h, lbH / 2);
+    roundRect(ctx, exitBtn.x, exitBtn.y, exitBtn.w, exitBtn.h, lbH / 2);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
     ctx.textAlign = 'center';
     ctx.font = '600 12px sans-serif';
-    ctx.fillText('返回', backButton.x + backButton.w / 2, lbY + lbH / 2);
+    ctx.fillText(info.mode === 'endless' ? '闯关 ›' : '返回', exitBtn.x + exitBtn.w / 2, lbY + lbH / 2);
+    if (info.mode === 'wall') backButton = exitBtn;
+    else playButton = exitBtn;
   }
+  // 标题右对齐时避开右侧固定按钮
+  var titleRight = (backButton || playButton) ? (backButton || playButton).x - 8 : layout.headRight;
 
   // 关卡名和「关卡」按钮同一行：按钮在左，关卡信息在右。贴纸墙紧跟在按钮后面。
   var headLeft = pad + lbW + 10;
   if (dailyButton) headLeft = dailyButton.x + dailyButton.w + 10;
   if (skinButton) headLeft = skinButton.x + skinButton.w + 10;
   ctx.fillStyle = theme.primaryDark;
-  var wallTitleOnRow = false;
   if (info.mode === 'wall') {
     ctx.textAlign = 'left';
     ctx.font = '600 13px sans-serif';
-    var wallTitleRight = backButton ? backButton.x - 8 : layout.headRight;
-    if (headLeft + 40 <= wallTitleRight) {
-      ctx.fillText('贴纸墙', headLeft, layout.rowY);
-      wallTitleOnRow = true;
-    }
-  } else {
+    var wallTitleRight = titleRight;
+    if (headLeft + 40 <= wallTitleRight) ctx.fillText('贴纸墙', headLeft, layout.rowY);
+  } else if (titleRight - headLeft >= 40) {
     ctx.textAlign = 'right';
     var head = info.mode === 'relax' ? '解压时间'
       : (info.mode === 'endless' ? '无尽模式'
         : (info.mode === 'park' ? (info.parkName || '泡泡乐园')
           : '第 ' + info.level + ' 关 · ' + (info.stageName || '')));
-    var headFit = fitText(ctx, head, Math.max(48, layout.headRight - headLeft), 13, 10, '600');
+    var headFit = fitText(ctx, head, Math.max(48, titleRight - headLeft), 13, 10, '600');
     ctx.font = '600 ' + headFit.size + 'px sans-serif';
-    ctx.fillText(headFit.text, layout.headRight, layout.rowY);
+    ctx.fillText(headFit.text, titleRight, layout.rowY);
   }
 
   ctx.textAlign = 'left';
@@ -528,6 +529,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     levelButton: { x: lbX, y: lbY, w: lbW, h: lbH },
     skinButton: skinButton,
     backButton: backButton,
+    playButton: playButton,
     dailyButton: dailyButton,
     bottom: layout.bottom
   };

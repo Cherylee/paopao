@@ -130,6 +130,7 @@ function startHome() {
 
 function startStage(cleared) {
   stageState = logic.createStage(config, cleared, playField(), Math.random, Date.now(), false);
+  endlessGame = null;
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null; park = null; rewardFx = null; pendingModal = null;
   wallFromHome = false;
@@ -586,6 +587,7 @@ function draw(now) {
   buttons.push({ rect: hud.levelButton, action: 'stages' });
   if (hud.skinButton) buttons.push({ rect: hud.skinButton, action: 'skins' });
   if (hud.backButton) buttons.push({ rect: hud.backButton, action: 'wall-done' });
+  if (hud.playButton) buttons.push({ rect: hud.playButton, action: 'go-play' });
   if (hud.dailyButton) buttons.push({ rect: hud.dailyButton, action: 'home' });
 
   render.drawQuote(ctx, sys.width, sys.height, theme, quote, now);
@@ -804,6 +806,7 @@ function onTap(x, y) {
           return;
         }
         if (a === 'endless') { startEndless(); return; }
+        if (a === 'go-play') { startStage(record.cleared); return; }
         if (a === 'wall') { wallFromHome = false; saveWall(); startWall(); return; }
         if (a === 'wall-done') { leaveWall(); return; }
         if (a === 'skin') {
@@ -832,6 +835,7 @@ function onTap(x, y) {
       if (act === 'stages') { screen = 'stages'; return; }
       if (act === 'skins') { screen = 'skins'; return; }
       if (act === 'home') { startHome(); return; }
+      if (act === 'go-play') { startStage(record.cleared); return; }
       if (act === 'wall-done') { leaveWall(); return; }
       if (act === 'wall-ad') { watchStickerAd(); return; }
       if (act === 'wall-color') {

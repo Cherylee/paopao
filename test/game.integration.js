@@ -327,6 +327,25 @@ var eb = findBubble();
 if (eb) { eb.x = 160; eb.y = 400; eb.baseX = 160; tap(160, 400); }
 clock += 20; game.step(clock, 16);
 assert.ok(game.getRecord().relaxPopped >= rp0, '解压戳破数累加');
+// 无尽模式右侧固定「闯关」入口，一步回到当前关卡
+var goPlay = game.getButtons().filter(function (b) { return b.action === 'go-play'; })[0];
+assert.ok(goPlay, '无尽模式有返回闯关的入口');
+var levelBtn = game.getButtons().filter(function (b) { return b.action === 'stages'; })[0];
+assert.ok(goPlay.rect.x > levelBtn.rect.x + levelBtn.rect.w, '闯关入口在 HUD 右侧，不与关卡按钮重叠');
+tapButton('stages');
+game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'stages', '无尽模式可打开关卡进度');
+tapButton('go-play');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getMode(), 'play', '关卡进度页也能一步回闯关');
+assert.strictEqual(game.getStageState().stage.level, game.getRecord().cleared + 1, '从当前关卡继续');
+// 直接点 HUD「闯关」
+game.startEndless();
+clock += 20; game.step(clock, 16);
+tapButton('go-play');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getMode(), 'play', 'HUD 闯关入口回到闯关玩法');
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'go-play'; }), '闯关模式下不显示该入口');
 
 // 关卡一览页：通关12关后有无尽入口
 game.startStage(game.getRecord().cleared);

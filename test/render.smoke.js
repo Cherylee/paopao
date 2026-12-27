@@ -81,6 +81,7 @@ sizes.forEach(function (sz) {
   if (wallHud.skinButton && wallHud.backButton.x < wallHud.skinButton.x + wallHud.skinButton.w + 4) {
     throw new Error('贴纸墙返回与皮肤按钮重叠 ' + w);
   }
+  if (wallHud.playButton) throw new Error('贴纸墙不应出现闯关入口 ' + w);
   render.drawBlowPark(ctx, { bubbles: [{ x: 80, y: 200, r: 22, colorId: 'blue' }], holding: true, holdX: 100, holdY: 300, growR: 28 }, theme, 1000, function (id) { return config.colors[0]; });
   render.drawBurstPark(ctx, { cx: 160, cy: 320, minR: 28, maxR: 92, r: 70, holding: true, shake: 0.8, colorIndex: 0, popping: null }, theme, 1000, function () { return config.colors[4]; });
   render.drawPopPark(ctx, { bubbles: [{ x: 80, y: 240, r: 22, colorId: 'green' }] }, theme, 1000, function () { return config.colors[3]; });
@@ -101,7 +102,12 @@ sizes.forEach(function (sz) {
   if (albumDraw.thumbs.some(function (thumb) { return thumb.rect.h < 70; })) throw new Error('收藏册缩略图过小 ' + w);
   render.drawRewardFx(ctx, w, h, theme, { born: 1000, duration: 1400, title: '通关！', skinName: '森林薄荷', colors: config.colors }, 1400);
   ok('乐园与奖励演出 ' + w + 'x' + h);
-  render.drawHud(ctx, w, theme, endlessHud, 20);
+  var endlessHudBtns = render.drawHud(ctx, w, theme, endlessHud, 20);
+  assert.ok(endlessHudBtns.playButton && endlessHudBtns.playButton.w >= 56, '无尽 HUD 有闯关入口 ' + w);
+  assert.ok(!endlessHudBtns.backButton, '无尽 HUD 不显示贴纸墙返回 ' + w);
+  if (endlessHudBtns.skinButton && endlessHudBtns.playButton.x < endlessHudBtns.skinButton.x + endlessHudBtns.skinButton.w + 4) {
+    throw new Error('无尽 HUD 闯关入口与皮肤按钮重叠 ' + w);
+  }
   ok('无尽 HUD ' + w + 'x' + h);
 
   render.drawHint(ctx, w, h, theme, 0);
@@ -220,5 +226,29 @@ assert.ok(['剩余贴纸', '当前形状', '拼贴进度', '3', '爱心', '0/40'
 }), '三栏数据齐全');
 assert.ok(hudTexts.indexOf('对照样例，自由拼形状') < 0, '不再显示空泛文案');
 ok('贴纸墙三栏信息条');
+
+// 无尽模式标题与各按钮不重叠（窄屏空间不足时允许不画标题）
+var titleTexts = [];
+var titleCapture = new Proxy({
+  fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1, font: '', textAlign: '', textBaseline: '',
+  createLinearGradient: function () { return gradient; },
+  createRadialGradient: function () { return gradient; },
+  measureText: function (s) { return { width: String(s).length * 12 }; },
+  fillText: function (t, x) { titleTexts.push({ text: String(t), x: x, align: this.textAlign }); }
+}, {
+  get: function (obj, prop) { if (prop in obj) return obj[prop]; return function () {}; },
+  set: function (obj, prop, value) { obj[prop] = value; return true; }
+});
+[[320, 568], [390, 844]].forEach(function (sz) {
+  titleTexts.length = 0;
+  var menuT = { top: 47, bottom: 80, left: sz[0] - 95, right: sz[0] - 8 };
+  var btnsT = render.drawHud(titleCapture, sz[0], theme, endlessHud, 47, menuT);
+  var title = titleTexts.filter(function (o) { return o.text === '无尽模式'; })[0];
+  if (!title) return;
+  var left = title.align === 'right' ? title.x - title.text.length * 12 : title.x;
+  assert.ok(left >= btnsT.skinButton.x + btnsT.skinButton.w, '无尽标题不压皮肤按钮 ' + sz[0]);
+  assert.ok(title.x <= btnsT.playButton.x - 8, '无尽标题不压闯关按钮 ' + sz[0]);
+});
+ok('无尽模式标题与闯关入口不重叠');
 
 console.log('\n渲染冒烟测试全部通过（' + pass + ' 项）');
