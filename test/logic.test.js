@@ -340,13 +340,13 @@ test('stageFinished/canStartStage：60 关收束', function () {
 
 test('rankInfo：8 段位按积分递进，带升级进度', function () {
   var r0 = logic.rankInfo(0, config);
-  assert.strictEqual(r0.name, '气泡仔');
+  assert.strictEqual(r0.name, '青铜泡');
   assert.strictEqual(r0.index, 0);
   assert.strictEqual(r0.toNext, 300);
   var r1 = logic.rankInfo(300, config);
-  assert.strictEqual(r1.name, '水珠');
+  assert.strictEqual(r1.name, '白银泡');
   var r7 = logic.rankInfo(10000, config);
-  assert.strictEqual(r7.name, '皇冠泡泡');
+  assert.strictEqual(r7.name, '传奇泡泡王');
   assert.strictEqual(r7.next, null);
   assert.strictEqual(r7.progress, 1);
   var mid = logic.rankInfo(150, config);
@@ -356,8 +356,8 @@ test('rankInfo：8 段位按积分递进，带升级进度', function () {
 test('addScore：加积分并返回是否升段位', function () {
   var rec = logic.createRecord();
   var up = logic.addScore(rec, 300, config);
-  assert.ok(up.up, '300 分升到水珠');
-  assert.strictEqual(up.rank.name, '水珠');
+  assert.ok(up.up, '300 分升到白银泡');
+  assert.strictEqual(up.rank.name, '白银泡');
   var no = logic.addScore(rec, 5, config);
   assert.ok(!no.up, '小积分不升段');
   assert.strictEqual(rec.score, 305);

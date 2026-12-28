@@ -197,16 +197,16 @@ module.exports = {
     dailySteps: [3, 5, 8]
   },
 
-  /** 8 段位泡泡等级：按累计积分解锁，min 为进入该段位的积分门槛；每级专属文案 */
+  /** 8 段位泡泡等级：按累计积分解锁，min 为进入该段位的积分门槛；每级专属文案（王座系命名，升级欲望优先） */
   ranks: [
-    { name: '气泡仔', min: 0, badge: '#57B7F4', line: '每一颗泡泡，都是新的开始' },
-    { name: '水珠', min: 300, badge: '#3FB9A8', line: '水灵灵的手感，越来越稳了' },
-    { name: '珍珠', min: 800, badge: '#E8DFCE', line: '圆润有光泽，连爆也更顺了' },
-    { name: '珊瑚', min: 1600, badge: '#FF8FA3', line: '红得发亮的实力，藏都藏不住' },
-    { name: '海贝', min: 2800, badge: '#F5C542', line: '张开贝壳，高分都在里面' },
-    { name: '水晶', min: 4500, badge: '#9B7BD8', line: '透亮的心，配透亮的操作' },
-    { name: '大钻石', min: 6800, badge: '#6FC3DF', line: '又硬又闪，手速已封顶' },
-    { name: '皇冠泡泡', min: 10000, badge: '#F0B13C', line: '泡泡之王的皇冠，为你而戴' }
+    { name: '青铜泡', min: 0, badge: '#B07B4F', line: '每颗泡泡，都是往上爬的第一步' },
+    { name: '白银泡', min: 300, badge: '#AFC3CF', line: '水银般顺滑，连爆越来越稳' },
+    { name: '黄金泡', min: 800, badge: '#F0B13C', line: '金光在手，高分就在下一局' },
+    { name: '铂金泡', min: 1600, badge: '#7FD8C9', line: '铂金的含金量，全是手速' },
+    { name: '钻石泡', min: 2800, badge: '#6FC3DF', line: '又硬又闪，实力藏不住' },
+    { name: '星耀泡', min: 4500, badge: '#9B7BD8', line: '星光加身，指尖已封神' },
+    { name: '王者泡', min: 6800, badge: '#E2574C', line: '王者段位，全服都认识你' },
+    { name: '传奇泡泡王', min: 10000, badge: '#F5C542', line: '泡泡之巅，只属于传奇' }
   ],
 
   /** 闯关线终点：60 关收束 = 5 章 × 12 关；通关后主打无尽刷积分 */
@@ -216,8 +216,8 @@ module.exports = {
     chapterNames: ['初识泡泡', '色彩进阶', '连爆高手', '消除大师', '泡泡传奇']
   },
 
-  /** 泡泡外形款式（非主题皮肤）：每局随机切换一款，经典圆/星星/水滴/方糖/果冻/宝石 */
-  bubbleSkins: ['classic', 'star', 'drop', 'cube', 'jelly', 'gem'],
+  /** 泡泡外形款式（非主题皮肤）：每局随机切换一款；外形恒为圆泡，款式差异只走内部纹样 */
+  bubbleSkins: ['classic', 'star', 'dots', 'ring', 'halo', 'gem'],
 
   /** 泡泡贴纸收集上限：满了以后新贴纸自动折成积分（每张 +2 分） */
   stickerCap: 200,

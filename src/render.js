@@ -64,53 +64,61 @@ function drawBackground(ctx, width, height, theme, now) {
   });
 }
 
-/** 泡泡外形路径：classic 圆 / star 星星 / drop 水滴 / cube 方糖 / jelly 果冻 / gem 宝石 */
+/** 泡泡外形恒为圆泡（都像泡泡），款式差异只走内部纹样 bubblePattern */
 function bubbleBodyPath(ctx, skin, cx, cy, r) {
-  var i;
   ctx.beginPath();
-  if (skin === 'star') {
-    var inner = r * 0.52;
-    for (i = 0; i < 10; i++) {
-      var ang = -Math.PI / 2 + i * Math.PI / 5;
-      var rad = i % 2 === 0 ? r : inner;
-      var px = cx + Math.cos(ang) * rad;
-      var py = cy + Math.sin(ang) * rad;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-  } else if (skin === 'drop') {
-    ctx.moveTo(cx, cy - r * 1.15);
-    ctx.quadraticCurveTo(cx + r * 0.94, cy - r * 0.1, cx + r * 0.82, cy + r * 0.42);
-    ctx.arc(cx, cy + r * 0.42, r * 0.82, 0, Math.PI, false);
-    ctx.quadraticCurveTo(cx - r * 0.94, cy - r * 0.1, cx, cy - r * 1.15);
-    ctx.closePath();
-  } else if (skin === 'cube') {
-    var s = r * 0.9;
-    roundRect(ctx, cx - s, cy - s, s * 2, s * 2, s * 0.42);
-  } else if (skin === 'jelly') {
-    // 果冻：略扁的椭圆 + 平底，像一颗会抖的布丁
-    ctx.moveTo(cx - r * 0.95, cy + r * 0.35);
-    ctx.quadraticCurveTo(cx - r * 0.95, cy - r * 0.95, cx, cy - r * 0.95);
-    ctx.quadraticCurveTo(cx + r * 0.95, cy - r * 0.95, cx + r * 0.95, cy + r * 0.35);
-    ctx.quadraticCurveTo(cx + r * 0.8, cy + r * 0.82, cx, cy + r * 0.82);
-    ctx.quadraticCurveTo(cx - r * 0.8, cy + r * 0.82, cx - r * 0.95, cy + r * 0.35);
-    ctx.closePath();
-  } else if (skin === 'gem') {
-    for (i = 0; i < 6; i++) {
-      var ga = -Math.PI / 2 + i * Math.PI / 3;
-      var gx = cx + Math.cos(ga) * r;
-      var gy = cy + Math.sin(ga) * r;
-      if (i === 0) ctx.moveTo(gx, gy);
-      else ctx.lineTo(gx, gy);
-    }
-    ctx.closePath();
-  } else {
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  }
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
 }
 
-/** 画一个真实的有色泡泡（skin 决定外形轮廓，颜色渐变和高光不变） */
+/** 泡泡内部纹样：星纹 / 波点 / 双层 / 光环 / 宝石切面，白色半透明，任何底色都协调 */
+function bubblePattern(ctx, skin, cx, cy, r, alpha) {
+  if (skin === 'classic' || skin === undefined || r < 10) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  var i, px, py, ang, rad;
+  if (skin === 'star') {
+    var rr = r * 0.34, ir = r * 0.15;
+    ctx.beginPath();
+    for (i = 0; i < 10; i++) {
+      ang = -Math.PI / 2 + i * Math.PI / 5;
+      rad = i % 2 === 0 ? rr : ir;
+      px = cx + Math.cos(ang) * rad;
+      py = cy - r * 0.06 + Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else if (skin === 'dots') {
+    ctx.beginPath(); ctx.arc(cx - r * 0.32, cy + r * 0.2, r * 0.16, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + r * 0.16, cy - r * 0.12, r * 0.12, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + r * 0.3, cy + r * 0.28, r * 0.1, 0, Math.PI * 2); ctx.fill();
+  } else if (skin === 'ring') {
+    ctx.lineWidth = Math.max(1, r * 0.09);
+    ctx.beginPath(); ctx.arc(cx, cy + r * 0.02, r * 0.55, 0, Math.PI * 2); ctx.stroke();
+  } else if (skin === 'halo') {
+    ctx.lineWidth = Math.max(1.4, r * 0.12);
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(cx, cy - r * 0.08, r * 0.6, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+  } else if (skin === 'gem') {
+    ctx.lineWidth = Math.max(0.8, r * 0.06);
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r * 0.62);
+    ctx.lineTo(cx + r * 0.55, cy + r * 0.3);
+    ctx.lineTo(cx - r * 0.55, cy + r * 0.3);
+    ctx.closePath();
+    ctx.moveTo(cx, cy - r * 0.62);
+    ctx.lineTo(cx - r * 0.26, cy + r * 0.1);
+    ctx.lineTo(cx + r * 0.26, cy + r * 0.1);
+    ctx.closePath();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** 画一个真实的有色泡泡（外形恒为圆泡，skin 决定内部纹样，颜色渐变和高光不变） */
 function drawBubble(ctx, bubble, theme, now, animDuration, skin) {
   var alpha = 1;
   var r = bubble.r;
@@ -174,6 +182,8 @@ function drawBubble(ctx, bubble, theme, now, animDuration, skin) {
   ctx.arc(0, 0, r * 0.46, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
+
+  bubblePattern(ctx, skin, cx, cy, r, alpha * 0.9);
 
   ctx.globalAlpha = alpha * 0.1;
   ctx.strokeStyle = 'rgba(255,255,255,0.6)';
