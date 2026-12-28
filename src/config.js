@@ -197,16 +197,16 @@ module.exports = {
     dailySteps: [3, 5, 8]
   },
 
-  /** 8 段位泡泡等级：按累计积分解锁，min 为进入该段位的积分门槛；每级专属文案（王座系命名，升级欲望优先） */
+  /** 8 段位泡泡等级：按累计积分解锁，min 为进入该段位的积分门槛；emblem 是专属泡泡徽章图腾（王座系命名，升级欲望优先） */
   ranks: [
-    { name: '青铜泡', min: 0, badge: '#B07B4F', line: '每颗泡泡，都是往上爬的第一步' },
-    { name: '白银泡', min: 300, badge: '#AFC3CF', line: '水银般顺滑，连爆越来越稳' },
-    { name: '黄金泡', min: 800, badge: '#F0B13C', line: '金光在手，高分就在下一局' },
-    { name: '铂金泡', min: 1600, badge: '#7FD8C9', line: '铂金的含金量，全是手速' },
-    { name: '钻石泡', min: 2800, badge: '#6FC3DF', line: '又硬又闪，实力藏不住' },
-    { name: '星耀泡', min: 4500, badge: '#9B7BD8', line: '星光加身，指尖已封神' },
-    { name: '王者泡', min: 6800, badge: '#E2574C', line: '王者段位，全服都认识你' },
-    { name: '传奇泡泡王', min: 10000, badge: '#F5C542', line: '泡泡之巅，只属于传奇' }
+    { name: '青铜泡', min: 0, badge: '#B07B4F', emblem: 'ring', line: '每颗泡泡，都是往上爬的第一步' },
+    { name: '白银泡', min: 300, badge: '#AFC3CF', emblem: 'twin', line: '水银般顺滑，连爆越来越稳' },
+    { name: '黄金泡', min: 800, badge: '#F0B13C', emblem: 'star', line: '金光在手，高分就在下一局' },
+    { name: '铂金泡', min: 1600, badge: '#7FD8C9', emblem: 'gem', line: '铂金的含金量，全是手速' },
+    { name: '钻石泡', min: 2800, badge: '#6FC3DF', emblem: 'facet', line: '又硬又闪，实力藏不住' },
+    { name: '星耀泡', min: 4500, badge: '#9B7BD8', emblem: 'sparkle', line: '星光加身，指尖已封神' },
+    { name: '王者泡', min: 6800, badge: '#E2574C', emblem: 'crown', line: '王者段位，全服都认识你' },
+    { name: '传奇泡泡王', min: 10000, badge: '#F5C542', emblem: 'crownStar', line: '泡泡之巅，只属于传奇' }
   ],
 
   /** 闯关线终点：60 关收束 = 5 章 × 12 关；通关后主打无尽刷积分 */

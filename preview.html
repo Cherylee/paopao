@@ -229,16 +229,16 @@ module.exports = {
     dailySteps: [3, 5, 8]
   },
 
-  /** 8 段位泡泡等级：按累计积分解锁，min 为进入该段位的积分门槛；每级专属文案（王座系命名，升级欲望优先） */
+  /** 8 段位泡泡等级：按累计积分解锁，min 为进入该段位的积分门槛；emblem 是专属泡泡徽章图腾（王座系命名，升级欲望优先） */
   ranks: [
-    { name: '青铜泡', min: 0, badge: '#B07B4F', line: '每颗泡泡，都是往上爬的第一步' },
-    { name: '白银泡', min: 300, badge: '#AFC3CF', line: '水银般顺滑，连爆越来越稳' },
-    { name: '黄金泡', min: 800, badge: '#F0B13C', line: '金光在手，高分就在下一局' },
-    { name: '铂金泡', min: 1600, badge: '#7FD8C9', line: '铂金的含金量，全是手速' },
-    { name: '钻石泡', min: 2800, badge: '#6FC3DF', line: '又硬又闪，实力藏不住' },
-    { name: '星耀泡', min: 4500, badge: '#9B7BD8', line: '星光加身，指尖已封神' },
-    { name: '王者泡', min: 6800, badge: '#E2574C', line: '王者段位，全服都认识你' },
-    { name: '传奇泡泡王', min: 10000, badge: '#F5C542', line: '泡泡之巅，只属于传奇' }
+    { name: '青铜泡', min: 0, badge: '#B07B4F', emblem: 'ring', line: '每颗泡泡，都是往上爬的第一步' },
+    { name: '白银泡', min: 300, badge: '#AFC3CF', emblem: 'twin', line: '水银般顺滑，连爆越来越稳' },
+    { name: '黄金泡', min: 800, badge: '#F0B13C', emblem: 'star', line: '金光在手，高分就在下一局' },
+    { name: '铂金泡', min: 1600, badge: '#7FD8C9', emblem: 'gem', line: '铂金的含金量，全是手速' },
+    { name: '钻石泡', min: 2800, badge: '#6FC3DF', emblem: 'facet', line: '又硬又闪，实力藏不住' },
+    { name: '星耀泡', min: 4500, badge: '#9B7BD8', emblem: 'sparkle', line: '星光加身，指尖已封神' },
+    { name: '王者泡', min: 6800, badge: '#E2574C', emblem: 'crown', line: '王者段位，全服都认识你' },
+    { name: '传奇泡泡王', min: 10000, badge: '#F5C542', emblem: 'crownStar', line: '泡泡之巅，只属于传奇' }
   ],
 
   /** 闯关线终点：60 关收束 = 5 章 × 12 关；通关后主打无尽刷积分 */
@@ -1218,7 +1218,7 @@ function rankInfo(score, config) {
   for (var i = 0; i < ranks.length; i++) {
     if (s >= (ranks[i].min || 0)) idx = i;
   }
-  var cur = ranks[idx] || { name: '气泡仔', min: 0, badge: '#57B7F4', line: '' };
+  var cur = ranks[idx] || { name: '青铜泡', min: 0, badge: '#B07B4F', emblem: 'ring', line: '' };
   var next = ranks[idx + 1] || null;
   var progress = 0;
   if (next) progress = Math.max(0, Math.min(1, (s - cur.min) / (next.min - cur.min)));
@@ -1227,6 +1227,7 @@ function rankInfo(score, config) {
     index: idx,
     name: cur.name,
     badge: cur.badge,
+    emblem: cur.emblem || 'ring',
     line: cur.line || '',
     score: s,
     next: next ? next.name : null,
@@ -4040,6 +4041,115 @@ function drawHomeMiniButton(ctx, theme, rect, label) {
   ctx.restore();
 }
 
+/** 首页透明底小按钮：无实底、白色细描边，弱化不抢主按钮 */
+function drawHomeGhostButton(ctx, theme, rect, label) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,255,255,0.32)';
+  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, rect.h / 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+  ctx.lineWidth = 1;
+  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, rect.h / 2);
+  ctx.stroke();
+  ctx.fillStyle = theme.primaryDark || theme.primary;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 11px sans-serif';
+  ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 0.5);
+  ctx.restore();
+}
+
+/** 段位专属泡泡徽章：金属色圆泡 + 等级专属图腾（环/双环/星/钻/切面/星芒/皇冠/皇冠星） */
+function drawRankBadge(ctx, cx, cy, r, rank) {
+  var badge = (rank && rank.badge) || '#57B7F4';
+  var emblem = (rank && rank.emblem) || 'ring';
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = badge;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.beginPath();
+  ctx.ellipse(cx - r * 0.32, cy - r * 0.36, r * 0.24, r * 0.14, -0.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+  if (emblem === 'ring') {
+    ctx.lineWidth = Math.max(1.2, r * 0.14);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.42, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (emblem === 'twin') {
+    ctx.lineWidth = Math.max(1.1, r * 0.11);
+    ctx.beginPath(); ctx.arc(cx, cy, r * 0.42, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, r * 0.22, 0, Math.PI * 2); ctx.stroke();
+  } else if (emblem === 'star') {
+    var i, ang, rad, rr2 = r * 0.5, ir = r * 0.2;
+    ctx.beginPath();
+    for (i = 0; i < 10; i++) {
+      ang = -Math.PI / 2 + i * Math.PI / 5;
+      rad = i % 2 === 0 ? rr2 : ir;
+      if (i === 0) ctx.moveTo(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad);
+      else ctx.lineTo(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else if (emblem === 'gem') {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r * 0.52);
+    ctx.lineTo(cx + r * 0.42, cy);
+    ctx.lineTo(cx, cy + r * 0.52);
+    ctx.lineTo(cx - r * 0.42, cy);
+    ctx.closePath();
+    ctx.fill();
+  } else if (emblem === 'facet') {
+    ctx.lineWidth = Math.max(0.9, r * 0.08);
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r * 0.5);
+    ctx.lineTo(cx + r * 0.42, cy + r * 0.12);
+    ctx.lineTo(cx, cy + r * 0.5);
+    ctx.lineTo(cx - r * 0.42, cy + r * 0.12);
+    ctx.closePath();
+    ctx.moveTo(cx - r * 0.42, cy + r * 0.12);
+    ctx.lineTo(cx + r * 0.42, cy + r * 0.12);
+    ctx.moveTo(cx, cy - r * 0.5);
+    ctx.lineTo(cx - r * 0.16, cy + r * 0.12);
+    ctx.moveTo(cx, cy - r * 0.5);
+    ctx.lineTo(cx + r * 0.16, cy + r * 0.12);
+    ctx.stroke();
+  } else if (emblem === 'sparkle') {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r * 0.55);
+    ctx.quadraticCurveTo(cx + r * 0.1, cy - r * 0.1, cx + r * 0.55, cy);
+    ctx.quadraticCurveTo(cx + r * 0.1, cy + r * 0.1, cx, cy + r * 0.55);
+    ctx.quadraticCurveTo(cx - r * 0.1, cy + r * 0.1, cx - r * 0.55, cy);
+    ctx.quadraticCurveTo(cx - r * 0.1, cy - r * 0.1, cx, cy - r * 0.55);
+    ctx.fill();
+  } else if (emblem === 'crown' || emblem === 'crownStar') {
+    var w = r * 0.42;
+    ctx.beginPath();
+    ctx.moveTo(cx - w, cy + r * 0.3);
+    ctx.lineTo(cx - w, cy - r * 0.14);
+    ctx.lineTo(cx - w * 0.45, cy + r * 0.02);
+    ctx.lineTo(cx, cy - r * 0.48);
+    ctx.lineTo(cx + w * 0.45, cy + r * 0.02);
+    ctx.lineTo(cx + w, cy - r * 0.14);
+    ctx.lineTo(cx + w, cy + r * 0.3);
+    ctx.closePath();
+    ctx.fill();
+    if (emblem === 'crownStar') {
+      ctx.beginPath();
+      ctx.arc(cx + r * 0.44, cy - r * 0.42, r * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
 /**
  * 打开首页：继续闯关按钮居中突出，今日贴纸/贴纸墙收在底部弱化显示。
  * info 来自 logic.homeStatus。返回按钮 [{rect, action}]。
@@ -4063,40 +4173,56 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
   ctx.font = '500 12px sans-serif';
   ctx.fillText('今天先领贴纸，再接着拼、接着闯', width / 2, top + 52);
 
-  // 段位行：徽章圆点 + 段位名 + 积分 + 升级进度条 + 排行榜入口（每关积分攒上去，一直玩就能升级）
+  // 段位区：专属泡泡徽章 + 段位名/积分 + 全宽进度条 + 升级文案 + 好友排行（透明底，不与段位并排）
   if (data.rank) {
-    var rankY = top + 80;
+    var rankY = top + 84;
+    var badgeR = 13;
+    drawRankBadge(ctx, pad + badgeR + 2, rankY - 2, badgeR, data.rank);
     ctx.textAlign = 'left';
-    ctx.beginPath();
-    ctx.fillStyle = data.rank.badge || '#57B7F4';
-    ctx.arc(pad + 12, rankY, 9, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
     ctx.fillStyle = theme.text;
-    ctx.font = '700 13px sans-serif';
-    ctx.fillText(data.rank.name, pad + 28, rankY);
+    ctx.font = '700 15px sans-serif';
+    ctx.fillText(data.rank.name, pad + badgeR * 2 + 10, rankY - 2);
+    ctx.textAlign = 'right';
     ctx.fillStyle = theme.textMuted;
     ctx.font = '500 11px sans-serif';
-    ctx.fillText(data.rank.score + ' 积分', pad + 28 + ctx.measureText(data.rank.name).width + 14, rankY);
-    var barX = pad + 118, barW = cardW - 118 - 84, barY = rankY - 3, barH = 6;
-    ctx.fillStyle = 'rgba(200,215,230,0.45)';
-    roundRect(ctx, barX, barY, barW, barH, 3);
+    ctx.fillText('积分 ' + data.rank.score, pad + cardW, rankY - 2);
+    var barX = pad + 2, barW = cardW - 4, barY = rankY + 12, barH = 10;
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    roundRect(ctx, barX, barY, barW, barH, barH / 2);
     ctx.fill();
-    if (data.rank.progress > 0) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 1;
+    roundRect(ctx, barX, barY, barW, barH, barH / 2);
+    ctx.stroke();
+    var prog = data.rank.progress || 0;
+    if (prog > 0) {
+      var fillW = Math.max(barH, Math.min(barW, barW * prog));
       ctx.fillStyle = data.rank.badge || theme.primary;
-      roundRect(ctx, barX, barY, Math.max(6, barW * data.rank.progress), barH, 3);
+      roundRect(ctx, barX, barY, fillW, barH, barH / 2);
       ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.4)';
+      roundRect(ctx, barX + 2, barY + 2, Math.max(2, fillW - 4), 2.5, 1.25);
+      ctx.fill();
+      var knobX = barX + fillW - barH / 2;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(knobX, barY + barH / 2, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = data.rank.badge || theme.primary;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(knobX, barY + barH / 2, 5, 0, Math.PI * 2);
+      ctx.stroke();
     }
+    var subY = barY + barH + 15;
     ctx.textAlign = 'left';
     ctx.fillStyle = theme.textMuted;
-    ctx.font = '400 9px sans-serif';
-    if (data.rank.next) ctx.fillText('再攒 ' + data.rank.toNext + ' 分升 ' + data.rank.next, barX, rankY + 14);
-    else ctx.fillText('已是最高段位', barX, rankY + 14);
-    var rankBtnW = 66;
-    var rankRect = { x: pad + cardW - rankBtnW, y: rankY - 13, w: rankBtnW, h: 26 };
-    drawHomeMiniButton(ctx, theme, rankRect, '排行 ›');
+    ctx.font = '500 11px sans-serif';
+    if (data.rank.next) ctx.fillText('再赢 ' + data.rank.toNext + ' 分升级 ' + data.rank.next, barX, subY);
+    else ctx.fillText('已是最高段位，泡泡之巅等你留名', barX, subY);
+    var rankBtnW = 78, rankBtnH = 24;
+    var rankRect = { x: pad + cardW - rankBtnW, y: subY - rankBtnH / 2 - 1, w: rankBtnW, h: rankBtnH };
+    drawHomeGhostButton(ctx, theme, rankRect, '好友排行');
     buttons.push({ rect: rankRect, action: 'home-rank' });
   }
 
@@ -4107,6 +4233,7 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
 
   drawHomeBubbles(ctx, width, height, t, playCenterY);
 
+  ctx.textAlign = 'center';
   ctx.fillStyle = theme.textMuted;
   ctx.font = '600 12px sans-serif';
   ctx.fillText(data.stageLine || '下一关', width / 2, playY - 52);
@@ -4120,6 +4247,7 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
   drawHomeButtonBubbles(ctx, width, height, t, playCenterY);
   buttons.push({ rect: playRect, action: 'home-play' });
 
+  ctx.textAlign = 'center';
   ctx.fillStyle = theme.textMuted;
   ctx.font = '500 11px sans-serif';
   ctx.fillText('轻点继续，接着捏泡泡', width / 2, playY + playH + 20);

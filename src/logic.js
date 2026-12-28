@@ -661,7 +661,7 @@ function rankInfo(score, config) {
   for (var i = 0; i < ranks.length; i++) {
     if (s >= (ranks[i].min || 0)) idx = i;
   }
-  var cur = ranks[idx] || { name: '气泡仔', min: 0, badge: '#57B7F4', line: '' };
+  var cur = ranks[idx] || { name: '青铜泡', min: 0, badge: '#B07B4F', emblem: 'ring', line: '' };
   var next = ranks[idx + 1] || null;
   var progress = 0;
   if (next) progress = Math.max(0, Math.min(1, (s - cur.min) / (next.min - cur.min)));
@@ -670,6 +670,7 @@ function rankInfo(score, config) {
     index: idx,
     name: cur.name,
     badge: cur.badge,
+    emblem: cur.emblem || 'ring',
     line: cur.line || '',
     score: s,
     next: next ? next.name : null,
