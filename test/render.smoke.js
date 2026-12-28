@@ -63,14 +63,19 @@ sizes.forEach(function (sz) {
   var hud = render.drawHud(ctx, w, theme, stageHud, 47, menu);
   if (!(hud.levelButton.y >= menu.bottom)) throw new Error('按钮未避开胶囊 ' + w);
   var dailyHud = render.drawHud(ctx, w, theme, {
-    mode: 'stage', level: 1, stageName: '色彩入门', target: '珊瑚红 ×5', progress: '3/5', ratio: 0.6, timeLeft: 47,
-    dailyLabel: '今日', dailyReady: false
+    mode: 'stage', level: 17, stageName: '色彩入门', target: '珊瑚红 ×67', progress: '0/67', ratio: 0, timeLeft: 19,
+    dailyLabel: '今日好礼 ›', dailyReady: false
   }, 47, menu);
   if (!dailyHud.dailyButton) throw new Error('闯关 HUD 缺少今日入口 ' + w);
   if (!(dailyHud.dailyButton.x >= dailyHud.levelButton.x + dailyHud.levelButton.w + 4)) {
     throw new Error('今日入口未放在关卡后面 ' + w);
   }
   if (dailyHud.dailyButton.y !== dailyHud.levelButton.y) throw new Error('今日入口未与关卡同一行 ' + w);
+  if (dailyHud.dailyButton.w < 90) throw new Error('今日入口过窄，文案放不下 ' + w);
+  render.drawHud(ctx, w, theme, {
+    mode: 'stage', level: 17, stageName: '色彩入门', target: '珊瑚红 ×67', progress: '0/67', ratio: 0, timeLeft: 19,
+    dailyLabel: '领今日贴纸', dailyReady: true
+  }, 47, menu);
   ok('闯关 HUD ' + w + 'x' + h);
   render.drawHud(ctx, w, theme, relaxHud, 20);
   ok('解压 HUD ' + w + 'x' + h);

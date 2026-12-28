@@ -355,6 +355,67 @@ function drawHudChip(ctx, theme, rect, label, opts) {
   ctx.restore();
 }
 
+/** 四角星光：小尺寸装饰点，用于每日福利入口的点睛 */
+function drawSparkle(ctx, cx, cy, r) {
+  ctx.beginPath();
+  for (var i = 0; i < 8; i++) {
+    var a = (Math.PI / 4) * i - Math.PI / 2;
+    var rr = i % 2 === 0 ? r : r * 0.4;
+    var px = cx + Math.cos(a) * rr;
+    var py = cy + Math.sin(a) * rr;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+/** 今日福利按钮：暖金磨砂浮雕 + 星光点缀，比「关卡」更醒目，可领取时进一步提亮 */
+function drawDailyChip(ctx, theme, rect, label, ready) {
+  ctx.save();
+  var g = ctx.createLinearGradient(rect.x, rect.y, rect.x, rect.y + rect.h);
+  if (ready) {
+    g.addColorStop(0, 'rgba(255,247,222,0.96)');
+    g.addColorStop(1, 'rgba(255,214,142,0.90)');
+  } else {
+    g.addColorStop(0, 'rgba(255,249,232,0.80)');
+    g.addColorStop(1, 'rgba(255,228,180,0.66)');
+  }
+  ctx.fillStyle = g;
+  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, rect.h / 2);
+  ctx.fill();
+
+  ctx.strokeStyle = ready ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.88)';
+  ctx.lineWidth = ready ? 1.4 : 1;
+  roundRect(ctx, rect.x + 0.5, rect.y + 0.5, rect.w - 1, rect.h - 1, rect.h / 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(rect.x + rect.h / 2, rect.y + 1.6);
+  ctx.lineTo(rect.x + rect.w - rect.h / 2, rect.y + 1.6);
+  ctx.stroke();
+
+  var ix = rect.x + 12, iy = rect.y + rect.h / 2;
+  ctx.fillStyle = ready ? '#F0932B' : '#E9A23B';
+  drawSparkle(ctx, ix, iy, ready ? 5.2 : 4.4);
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.beginPath();
+  ctx.arc(ix - 0.6, iy - 0.6, 1.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  var textW = rect.w - 28;
+  var textX = rect.x + 20;
+  var fit = fitText(ctx, label, textW, ready ? 12 : 11.5, 9, '700');
+  ctx.font = '700 ' + fit.size + 'px sans-serif';
+  ctx.fillStyle = ready ? '#AE5D12' : '#A66825';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(fit.text, textX + textW / 2, rect.y + rect.h / 2 + 0.5);
+  ctx.restore();
+}
+
 /** HUD 面板：透明底浮雕（半透明白底 + 白描边 + 上内高光 + 下内阴影），不再是一块死白 */
 function drawEmbossPanel(ctx, x, y, w, h, r) {
   ctx.save();
@@ -402,11 +463,9 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
 
   var dailyButton = null;
   if (info.dailyLabel) {
-    var dailyW = 56;
+    var dailyW = 96;
     dailyButton = { x: lbX + lbW + 8, y: lbY, w: dailyW, h: lbH };
-    drawHudChip(ctx, theme, dailyButton, info.dailyLabel, info.dailyReady
-      ? { tint: 'rgba(255,255,255,0.42)', textColor: theme.primaryDark }
-      : null);
+    drawDailyChip(ctx, theme, dailyButton, info.dailyLabel, !!info.dailyReady);
   }
 
   var skinButton = null;

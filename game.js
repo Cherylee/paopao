@@ -642,7 +642,7 @@ function buildStageHud(now) {
     goals: h.goals || null,
     target: h.target, progress: h.progress, ratio: h.ratio, chips: h.chips || null,
     timeLeft: logic.timeLeft(stageState, now),
-    dailyLabel: logic.canClaimDaily(record, now) ? '领取' : '今日',
+    dailyLabel: logic.canClaimDaily(record, now) ? '领今日贴纸' : '今日好礼 ›',
     dailyReady: logic.canClaimDaily(record, now)
   };
 }
