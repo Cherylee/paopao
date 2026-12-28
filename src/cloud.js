@@ -25,7 +25,7 @@ function init(platform, config) {
   plat = platform;
   cfg = (config && config.cloud) || {};
   lastPayload = '';
-  enabled = !!(cfg.enabled && cfg.env && platform && platform.cloudInit(cfg.env));
+  enabled = !!(cfg.enabled && platform && platform.cloudInit(cfg.env));
   return enabled;
 }
 

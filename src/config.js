@@ -341,7 +341,9 @@ module.exports = {
    */
   cloud: {
     enabled: true,
-    env: 'renewed-spoonbill',
+    // 留空使用 wx.cloud.DYNAMIC_CURRENT_ENV 自动绑定当前小程序开通的云环境；
+    // 硬编码环境 ID 可能与开发者工具实际关联的环境不一致，导致 -501000 Env Not Exists。
+    env: '',
     collection: 'player_records',
     saveIntervalMs: 1800
   }

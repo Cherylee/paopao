@@ -270,13 +270,16 @@ function getOpenDataContextCanvas() {
 var cloudDocId = null; // 当前用户云端存档文档 _id，加载后缓存，写入时直接 update
 
 function cloudInit(env) {
-  if (!isWx || !wx.cloud || !env || typeof wx.cloud.init !== 'function') {
+  if (!isWx || !wx.cloud || typeof wx.cloud.init !== 'function') {
     console.log('[cloud] init skipped', { isWx: isWx, hasCloud: !!(typeof wx !== 'undefined' && wx.cloud), env: env });
     return false;
   }
   try {
-    wx.cloud.init({ env: env, traceUser: true });
-    console.log('[cloud] init ok, env=' + env);
+    var opts = { traceUser: true };
+    if (env) opts.env = env;
+    else if (wx.cloud.DYNAMIC_CURRENT_ENV) opts.env = wx.cloud.DYNAMIC_CURRENT_ENV;
+    wx.cloud.init(opts);
+    console.log('[cloud] init ok, env=' + (opts.env || 'AUTO'));
     return true;
   } catch (e) {
     console.warn('[cloud] init failed', e);
