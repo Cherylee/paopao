@@ -184,8 +184,8 @@ var fmodal = game.getModal();
 assert.ok(fmodal && fmodal.title === '差一点！', '限时到判失败弹窗');
 assert.ok(config.ads.enabled && config.ads.rewardedReviveId, '已填入激励视频广告位');
 assert.ok(fmodal.extra && fmodal.extra.action === 'revive', '失败弹窗出现看广告复活');
-assert.ok(fmodal.secondary && fmodal.secondary.action === 'stages', '失败弹窗保留关卡进度');
-assert.ok(!fmodal.primary, '失败弹窗不再出现重试按钮');
+assert.ok(fmodal.secondary && fmodal.secondary.action === 'retry', '失败弹窗提供重试本关');
+assert.ok(!fmodal.primary, '失败弹窗不出现额外主按钮');
 tapModal('revive');
 clock += 20; game.step(clock, 16);
 assert.ok(!game.getModal(), '看完广告后关闭失败弹窗');
@@ -200,15 +200,32 @@ fmodal = game.getModal();
 assert.ok(fmodal && fmodal.title === '差一点！', '复活后再次失败');
 assert.ok(!fmodal.extra, '每关每次尝试只能复活一次');
 
-// 经「关卡进度」返回后自动重开本关（失败弹窗无重试按钮）
-tapModal('stages');
+// 失败后从关卡进度返回：不能静默重开本关，必须重新给出选择
+tapModal('retry');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getStageState().status, 'playing', '重试本关重新开始');
+assert.strictEqual(game.getStageState().stage.level, game.getRecord().cleared + 1, '重试的是当前关卡');
+
+// 失败弹窗 → 关卡进度 → 返回：不再自动重开，仍停在失败态等待选择
+clock += game.getStageState().rule.timeLimit + 200;
+game.step(clock, 16);
+fmodal = game.getModal();
+assert.ok(fmodal && fmodal.title === '差一点！', '再次失败弹窗');
+var stageBtn = game.getButtons().filter(function (b) { return b.action === 'stages'; })[0];
+assert.ok(stageBtn, '失败弹窗之外仍有 HUD 关卡入口');
+tapButton('stages');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getScreen(), 'stages', '进入关卡进度');
 tapButton('back');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getScreen(), 'play', '返回后回到闯关');
-assert.ok(!game.getModal(), '弹窗关闭');
-assert.strictEqual(game.getStageState().status, 'playing', '返回后自动重开当前关');
+assert.strictEqual(game.getStageState().status, 'failed', '返回后仍停在失败态，不静默重开');
+var backModal = game.getModal();
+assert.ok(backModal && backModal.title === '差一点！', '返回后重新弹出失败选择');
+assert.ok(backModal.secondary && backModal.secondary.action === 'retry', '重新给出重试选项');
+tapModal('retry');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getStageState().status, 'playing', '重试后恢复可玩');
 
 // 泡泡乐园：通关到第5关后触发吹泡泡
 game.getRecord().cleared = 4; // 假设已通关4关

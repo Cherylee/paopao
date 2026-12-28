@@ -318,6 +318,10 @@ module.exports = {
     stickerReward: 3
   },
 
-  /** 微信好友排行榜（开放数据域）：上报 key 与目录 */
-  leaderboard: { key: 'score', dir: 'openDataContext' }
+  /**
+   * 微信好友排行榜（开放数据域）：上报 key 与目录。
+   * enabled=false 时隐藏首页入口，等用户量起来再开；分数仍持续上报，
+   * 这样开箱就有历史数据，不用重新攒。
+   */
+  leaderboard: { key: 'score', dir: 'openDataContext', enabled: false }
 };

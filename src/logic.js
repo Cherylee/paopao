@@ -529,6 +529,7 @@ function homeStatus(record, config, now) {
       : (streak > 1 ? ('今日已领，连续 ' + streak + ' 天') : '今日贴纸已领'),
     wallLine: wallLine,
     stickerLine: stickerLine,
+    leaderboardOn: !!(config.leaderboard && config.leaderboard.enabled),
     stageLine: finished
       ? ('闯关已全部通关 · 共 ' + ((config.endgame && config.endgame.totalLevels) || 60) + ' 关')
       : ((r.cleared || 0) > 0 ? ('下一关 · 第 ' + stage.level + ' 关') : '从第 1 关开始'),

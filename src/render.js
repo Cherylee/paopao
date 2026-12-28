@@ -1120,15 +1120,24 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
       ctx.stroke();
     }
     var subY = barY + barH + 15;
-    ctx.textAlign = 'left';
+    var rankOn = data.leaderboardOn !== false;
     ctx.fillStyle = theme.textMuted;
     ctx.font = '500 11px sans-serif';
-    if (data.rank.next) ctx.fillText('再赢 ' + data.rank.toNext + ' 分升级 ' + data.rank.next, barX, subY);
-    else ctx.fillText('已是最高段位，泡泡之巅等你留名', barX, subY);
-    var rankBtnW = 78, rankBtnH = 24;
-    var rankRect = { x: pad + cardW - rankBtnW, y: subY - rankBtnH / 2 - 1, w: rankBtnW, h: rankBtnH };
-    drawHomeGhostButton(ctx, theme, rankRect, '好友排行');
-    buttons.push({ rect: rankRect, action: 'home-rank' });
+    var subText = data.rank.next
+      ? ('再赢 ' + data.rank.toNext + ' 分升级 ' + data.rank.next)
+      : '已是最高段位，泡泡之巅等你登顶';
+    if (rankOn) {
+      ctx.textAlign = 'left';
+      ctx.fillText(subText, barX, subY);
+      var rankBtnW = 78, rankBtnH = 24;
+      var rankRect = { x: pad + cardW - rankBtnW, y: subY - rankBtnH / 2 - 1, w: rankBtnW, h: rankBtnH };
+      drawHomeGhostButton(ctx, theme, rankRect, '好友排行');
+      buttons.push({ rect: rankRect, action: 'home-rank' });
+    } else {
+      // 排行榜暂不上线：升级文案居中，避免右边留一大块空白
+      ctx.textAlign = 'center';
+      ctx.fillText(subText, width / 2, subY);
+    }
   }
 
   var playH = Math.max(56, Math.min(68, Math.round(height * 0.082)));

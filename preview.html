@@ -350,8 +350,12 @@ module.exports = {
     stickerReward: 3
   },
 
-  /** 微信好友排行榜（开放数据域）：上报 key 与目录 */
-  leaderboard: { key: 'score', dir: 'openDataContext' }
+  /**
+   * 微信好友排行榜（开放数据域）：上报 key 与目录。
+   * enabled=false 时隐藏首页入口，等用户量起来再开；分数仍持续上报，
+   * 这样开箱就有历史数据，不用重新攒。
+   */
+  leaderboard: { key: 'score', dir: 'openDataContext', enabled: false }
 };
 
 });
@@ -1086,6 +1090,7 @@ function homeStatus(record, config, now) {
       : (streak > 1 ? ('今日已领，连续 ' + streak + ' 天') : '今日贴纸已领'),
     wallLine: wallLine,
     stickerLine: stickerLine,
+    leaderboardOn: !!(config.leaderboard && config.leaderboard.enabled),
     stageLine: finished
       ? ('闯关已全部通关 · 共 ' + ((config.endgame && config.endgame.totalLevels) || 60) + ' 关')
       : ((r.cleared || 0) > 0 ? ('下一关 · 第 ' + stage.level + ' 关') : '从第 1 关开始'),
@@ -4237,15 +4242,24 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
       ctx.stroke();
     }
     var subY = barY + barH + 15;
-    ctx.textAlign = 'left';
+    var rankOn = data.leaderboardOn !== false;
     ctx.fillStyle = theme.textMuted;
     ctx.font = '500 11px sans-serif';
-    if (data.rank.next) ctx.fillText('再赢 ' + data.rank.toNext + ' 分升级 ' + data.rank.next, barX, subY);
-    else ctx.fillText('已是最高段位，泡泡之巅等你留名', barX, subY);
-    var rankBtnW = 78, rankBtnH = 24;
-    var rankRect = { x: pad + cardW - rankBtnW, y: subY - rankBtnH / 2 - 1, w: rankBtnW, h: rankBtnH };
-    drawHomeGhostButton(ctx, theme, rankRect, '好友排行');
-    buttons.push({ rect: rankRect, action: 'home-rank' });
+    var subText = data.rank.next
+      ? ('再赢 ' + data.rank.toNext + ' 分升级 ' + data.rank.next)
+      : '已是最高段位，泡泡之巅等你登顶';
+    if (rankOn) {
+      ctx.textAlign = 'left';
+      ctx.fillText(subText, barX, subY);
+      var rankBtnW = 78, rankBtnH = 24;
+      var rankRect = { x: pad + cardW - rankBtnW, y: subY - rankBtnH / 2 - 1, w: rankBtnW, h: rankBtnH };
+      drawHomeGhostButton(ctx, theme, rankRect, '好友排行');
+      buttons.push({ rect: rankRect, action: 'home-rank' });
+    } else {
+      // 排行榜暂不上线：升级文案居中，避免右边留一大块空白
+      ctx.textAlign = 'center';
+      ctx.fillText(subText, width / 2, subY);
+    }
   }
 
   var playH = Math.max(56, Math.min(68, Math.round(height * 0.082)));
@@ -5480,11 +5494,11 @@ function onStageFailed() {
   modal = {
     title: '差一点！', accent: config.theme.fail,
     lines: canRevive
-      ? ['第 ' + stage.level + ' 关 · ' + stage.name, '看完广告可继续本关']
-      : ['第 ' + stage.level + ' 关 · ' + stage.name, '调整节奏，再试一次'],
+      ? ['第 ' + stage.level + ' 关 · ' + stage.name, '重试会清空本关进度，看广告可保留进度']
+      : ['第 ' + stage.level + ' 关 · ' + stage.name, '重试会清空本关进度，再来一次'],
     extra: canRevive ? { label: '看广告复活', action: 'revive' } : null,
     primary: null,
-    secondary: { label: '关卡进度', action: 'stages' }
+    secondary: { label: '重试本关', action: 'retry' }
   };
 }
 
@@ -5569,6 +5583,9 @@ function handleModalAction(action) {
   if (action === 'next') {
     saveWall();
     park = null;
+    startStage(record.cleared);
+  } else if (action === 'retry') {
+    // 重试本关：进度清零重来（不看广告的正常路径）
     startStage(record.cleared);
   } else if (action === 'relax') startRelax();
   else if (action === 'park') startPark(logic.parkKind(record.cleared) || 'blow');
@@ -6024,6 +6041,7 @@ function onTap(x, y) {
       }
       if (homeAct === 'home-rank') {
         var lb = config.leaderboard || {};
+        if (!lb.enabled) return;
         platform.postRankScore(lb.dir, lb.key, record.score || 0);
         screen = 'board';
         return;
@@ -6041,9 +6059,14 @@ function onTap(x, y) {
         var a = buttons[k].action;
         if (a === 'back') {
           screen = mode;
-          // 从失败弹窗经「关卡进度」返回时，自动重开当前关，避免停在失败状态
-          if (mode === 'play' && stageState && stageState.status !== 'playing') {
+          // 失败后返回：不静默重开本关，重新给出「重试 / 看广告复活」的选择
+          if (mode === 'play' && stageState && stageState.status === 'failed') {
+            onStageFailed();
+            return;
+          }
+          if (mode === 'play' && stageState && stageState.status === 'won') {
             startStage(record.cleared);
+            return;
           }
           return;
         }

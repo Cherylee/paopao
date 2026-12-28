@@ -123,11 +123,11 @@ sizes.forEach(function (sz) {
     primary: null, extra: null, secondary: { label: '关卡进度', action: 'stages' }
   }, 1000);
   var failBtns = render.drawModal(ctx, w, h, theme, {
-    title: '差一点！', accent: theme.fail, lines: ['第4关 · 避雷指南', '看完广告可继续本关'],
+    title: '差一点！', accent: theme.fail, lines: ['第4关 · 避雷指南', '重试会清空本关进度，看广告可保留进度'],
     extra: { label: '看广告复活', action: 'revive' },
-    primary: null, secondary: { label: '关卡进度', action: 'stages' }
+    primary: null, secondary: { label: '重试本关', action: 'retry' }
   }, 1000);
-  assert.deepStrictEqual(failBtns.map(function (b) { return b.action; }), ['stages', 'revive'], '失败弹窗只有关卡进度与复活');
+  assert.deepStrictEqual(failBtns.map(function (b) { return b.action; }), ['retry', 'revive'], '失败弹窗只有重试与复活');
   assert.strictEqual(failBtns[0].rect.y, failBtns[1].rect.y, '失败弹窗两个按钮并排');
   assert.ok(failBtns[0].rect.x + failBtns[0].rect.w <= failBtns[1].rect.x, '失败弹窗两个按钮不重叠');
   ok('通关/失败弹窗 ' + w + 'x' + h);
@@ -175,6 +175,27 @@ sizes.forEach(function (sz) {
   }, 47, 0, menu);
   if (homeDone.buttons.some(function (b) { return b.action === 'home-claim'; })) {
     throw new Error('已领取后仍显示领取按钮 ' + w);
+  }
+  // 排行榜关闭时首页不出现排行入口，但段位区仍在
+  var homeNoRank = render.drawHome(ctx, w, h, theme, {
+    canClaim: false, reward: 3, dailyLine: '今日已领',
+    wallLine: '还没有形状', stickerLine: '手头还有 2 张贴纸',
+    stageLine: '下一关 · 第 4 关', stageName: '避雷指南', playLabel: '继续第 4 关',
+    leaderboardOn: false,
+    rank: { name: '青铜泡', badge: '#B07B4F', emblem: 'ring', score: 120, progress: 0.4, next: '白银泡', toNext: 180 }
+  }, 47, 0, menu);
+  if (homeNoRank.buttons.some(function (b) { return b.action === 'home-rank'; })) {
+    throw new Error('排行榜关闭时首页仍显示排行入口 ' + w);
+  }
+  var homeWithRank = render.drawHome(ctx, w, h, theme, {
+    canClaim: false, reward: 3, dailyLine: '今日已领',
+    wallLine: '还没有形状', stickerLine: '手头还有 2 张贴纸',
+    stageLine: '下一关 · 第 4 关', stageName: '避雷指南', playLabel: '继续第 4 关',
+    leaderboardOn: true,
+    rank: { name: '青铜泡', badge: '#B07B4F', emblem: 'ring', score: 120, progress: 0.4, next: '白银泡', toNext: 180 }
+  }, 47, 0, menu);
+  if (!homeWithRank.buttons.some(function (b) { return b.action === 'home-rank'; })) {
+    throw new Error('排行榜开启时首页缺少排行入口 ' + w);
   }
   ok('打开首页 ' + w + 'x' + h);
 });

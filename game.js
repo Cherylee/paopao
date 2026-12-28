@@ -419,11 +419,11 @@ function onStageFailed() {
   modal = {
     title: '差一点！', accent: config.theme.fail,
     lines: canRevive
-      ? ['第 ' + stage.level + ' 关 · ' + stage.name, '看完广告可继续本关']
-      : ['第 ' + stage.level + ' 关 · ' + stage.name, '调整节奏，再试一次'],
+      ? ['第 ' + stage.level + ' 关 · ' + stage.name, '重试会清空本关进度，看广告可保留进度']
+      : ['第 ' + stage.level + ' 关 · ' + stage.name, '重试会清空本关进度，再来一次'],
     extra: canRevive ? { label: '看广告复活', action: 'revive' } : null,
     primary: null,
-    secondary: { label: '关卡进度', action: 'stages' }
+    secondary: { label: '重试本关', action: 'retry' }
   };
 }
 
@@ -508,6 +508,9 @@ function handleModalAction(action) {
   if (action === 'next') {
     saveWall();
     park = null;
+    startStage(record.cleared);
+  } else if (action === 'retry') {
+    // 重试本关：进度清零重来（不看广告的正常路径）
     startStage(record.cleared);
   } else if (action === 'relax') startRelax();
   else if (action === 'park') startPark(logic.parkKind(record.cleared) || 'blow');
@@ -963,6 +966,7 @@ function onTap(x, y) {
       }
       if (homeAct === 'home-rank') {
         var lb = config.leaderboard || {};
+        if (!lb.enabled) return;
         platform.postRankScore(lb.dir, lb.key, record.score || 0);
         screen = 'board';
         return;
@@ -980,9 +984,14 @@ function onTap(x, y) {
         var a = buttons[k].action;
         if (a === 'back') {
           screen = mode;
-          // 从失败弹窗经「关卡进度」返回时，自动重开当前关，避免停在失败状态
-          if (mode === 'play' && stageState && stageState.status !== 'playing') {
+          // 失败后返回：不静默重开本关，重新给出「重试 / 看广告复活」的选择
+          if (mode === 'play' && stageState && stageState.status === 'failed') {
+            onStageFailed();
+            return;
+          }
+          if (mode === 'play' && stageState && stageState.status === 'won') {
             startStage(record.cleared);
+            return;
           }
           return;
         }
