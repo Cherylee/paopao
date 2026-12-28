@@ -363,6 +363,53 @@ function fitText(ctx, text, maxW, startSize, minSize, weight) {
   return { text: label + (label === text ? '' : '…'), size: size };
 }
 
+/** HUD 小按钮：透明底浮雕（半透明白底 + 细白描边 + 顶部内高光），弱化不抢主按钮 */
+function drawHudChip(ctx, theme, rect, label, opts) {
+  var o = opts || {};
+  ctx.save();
+  ctx.fillStyle = o.tint || 'rgba(255,255,255,0.30)';
+  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, rect.h / 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+  ctx.lineWidth = 1;
+  roundRect(ctx, rect.x + 0.5, rect.y + 0.5, rect.w - 1, rect.h - 1, rect.h / 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.beginPath();
+  ctx.moveTo(rect.x + rect.h / 2, rect.y + 1.5);
+  ctx.lineTo(rect.x + rect.w - rect.h / 2, rect.y + 1.5);
+  ctx.stroke();
+  ctx.fillStyle = o.textColor || theme.primaryDark;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 12px sans-serif';
+  ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 0.5);
+  ctx.restore();
+}
+
+/** HUD 面板：透明底浮雕（半透明白底 + 白描边 + 上内高光 + 下内阴影），不再是一块死白 */
+function drawEmbossPanel(ctx, x, y, w, h, r) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,255,255,0.46)';
+  roundRect(ctx, x, y, w, h, r);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+  ctx.lineWidth = 1;
+  roundRect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, r);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.beginPath();
+  ctx.moveTo(x + r, y + 1.5);
+  ctx.lineTo(x + w - r, y + 1.5);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(140,158,185,0.18)';
+  ctx.beginPath();
+  ctx.moveTo(x + r, y + h - 1.5);
+  ctx.lineTo(x + w - r, y + h - 1.5);
+  ctx.stroke();
+  ctx.restore();
+}
+
 /**
  * 顶部信息栏：闯关模式显示 关卡·玩法·目标·进度·倒计时；
  * 解压关显示解压倒计时；无尽模式显示连爆分与戳破数。
@@ -380,38 +427,25 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
   ctx.font = '700 18px sans-serif';
   ctx.fillText('捏泡泡砰砰', pad, layout.headerY);
 
-  // 按钮行（靠左，避开右上胶囊）
+  // 按钮行（靠左，避开右上胶囊）：同一基线、同一高度、统一透明底浮雕
   var lbW = 60, lbH = layout.btnH, lbX = pad, lbY = layout.btnY;
-  ctx.fillStyle = 'rgba(245,166,35,0.16)';
-  roundRect(ctx, lbX, lbY, lbW, lbH, lbH / 2);
-  ctx.fill();
-  ctx.fillStyle = theme.primaryDark;
-  ctx.textAlign = 'center';
-  ctx.font = '600 12px sans-serif';
-  ctx.fillText('关卡 ›', lbX + lbW / 2, lbY + lbH / 2);
+  var levelButton = { x: lbX, y: lbY, w: lbW, h: lbH };
+  drawHudChip(ctx, theme, levelButton, '关卡 ›');
 
   var dailyButton = null;
   if (info.dailyLabel) {
     var dailyW = 56;
     dailyButton = { x: lbX + lbW + 8, y: lbY, w: dailyW, h: lbH };
-    ctx.fillStyle = info.dailyReady ? theme.primary : 'rgba(90,169,230,0.16)';
-    roundRect(ctx, dailyButton.x, dailyButton.y, dailyButton.w, dailyButton.h, lbH / 2);
-    ctx.fill();
-    ctx.fillStyle = info.dailyReady ? '#FFFFFF' : theme.primaryDark;
-    ctx.textAlign = 'center';
-    ctx.font = '600 12px sans-serif';
-    ctx.fillText(info.dailyLabel, dailyButton.x + dailyButton.w / 2, lbY + lbH / 2);
+    drawHudChip(ctx, theme, dailyButton, info.dailyLabel, info.dailyReady
+      ? { tint: 'rgba(255,255,255,0.42)', textColor: theme.primaryDark }
+      : null);
   }
 
   var skinButton = null;
   if (info.skinName && (info.mode === 'endless' || info.mode === 'relax' || info.mode === 'park' || info.mode === 'wall')) {
     var sbW = 64, sbX = lbX + lbW + 8;
-    ctx.fillStyle = 'rgba(180,137,242,0.16)';
-    roundRect(ctx, sbX, lbY, sbW, lbH, lbH / 2);
-    ctx.fill();
-    ctx.fillStyle = theme.primaryDark;
-    ctx.fillText('皮肤 ›', sbX + sbW / 2, lbY + lbH / 2);
     skinButton = { x: sbX, y: lbY, w: sbW, h: lbH };
+    drawHudChip(ctx, theme, skinButton, '皮肤 ›');
   }
 
   // 贴纸墙右侧固定「返回」；无尽模式右侧固定「闯关」，一步回到闯关玩法
@@ -420,13 +454,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
   if (info.mode === 'wall' || info.mode === 'endless') {
     var exitW = info.mode === 'endless' ? 64 : 56;
     var exitBtn = { x: layout.headRight - exitW, y: lbY, w: exitW, h: lbH };
-    ctx.fillStyle = theme.primary;
-    roundRect(ctx, exitBtn.x, exitBtn.y, exitBtn.w, exitBtn.h, lbH / 2);
-    ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.textAlign = 'center';
-    ctx.font = '600 12px sans-serif';
-    ctx.fillText(info.mode === 'endless' ? '闯关 ›' : '返回', exitBtn.x + exitBtn.w / 2, lbY + lbH / 2);
+    drawHudChip(ctx, theme, exitBtn, info.mode === 'endless' ? '闯关 ›' : '返回');
     if (info.mode === 'wall') backButton = exitBtn;
     else playButton = exitBtn;
   }
@@ -467,13 +495,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
 
   // 面板：闯关/解压=倒计时+进度条；无尽=统计三栏
   var panelY = layout.panelY, panelH = layout.panelH, panelW = width - pad * 2;
-  ctx.fillStyle = 'rgba(255,255,255,0.9)';
-  roundRect(ctx, pad, panelY, panelW, panelH, 16);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
-  ctx.lineWidth = 1;
-  roundRect(ctx, pad, panelY, panelW, panelH, 16);
-  ctx.stroke();
+  drawEmbossPanel(ctx, pad, panelY, panelW, panelH, 16);
 
   if (info.mode === 'endless') {
     var stats = [
@@ -1147,11 +1169,7 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
   }
   var panelBottom = panelY + row1H + row2H;
 
-  ctx.globalAlpha = 0.9;
-  ctx.fillStyle = 'rgba(255,255,255,0.72)';
-  roundRect(ctx, pad, panelY, cardW, panelBottom - panelY, 16);
-  ctx.fill();
-  ctx.globalAlpha = 1;
+  drawEmbossPanel(ctx, pad, panelY, cardW, panelBottom - panelY, 16);
 
   var ry = panelY;
   ctx.textAlign = 'left';
