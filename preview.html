@@ -248,6 +248,11 @@ module.exports = {
     chapterNames: ['初识泡泡', '色彩进阶', '连爆高手', '消除大师', '泡泡传奇']
   },
 
+  /** 月度赛季：仅当月通关 60 关后，次月重置关卡进度回第 1 关；积分/段位永不重置 */
+  season: {
+    bonusScore: 50
+  },
+
   /** 泡泡款式：统一为首页那种通透高光圆泡（带柔光光晕），不再做多款外形 */
   bubbleSkins: ['classic'],
 
@@ -988,8 +993,55 @@ function chainScore(count, config) {
 function createRecord() {
   return {
     cleared: 0, score: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue',
-    dailyDate: '', dailyStreak: 0, feltBigCombo: false, visitedWall: false, lastDoubleOffer: -1
+    dailyDate: '', dailyStreak: 0, feltBigCombo: false, visitedWall: false, lastDoubleOffer: -1,
+    seasonMonth: '', clearedMonth: '', monthBadges: 0
   };
+}
+
+/** 本地月份，格式 YYYY-MM，用于月度赛季结算 */
+function monthKey(now) {
+  var d = new Date(now == null ? Date.now() : now);
+  if (isNaN(d.getTime())) d = new Date();
+  var m = d.getMonth() + 1;
+  return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m;
+}
+
+/** 给定 YYYY-MM 的上一个月 */
+function prevMonthKey(key) {
+  var parts = String(key || '').split('-');
+  var y = parseInt(parts[0], 10), m = parseInt(parts[1], 10);
+  if (!y || !m) return '';
+  m -= 1;
+  if (m < 1) { m = 12; y -= 1; }
+  return y + '-' + (m < 10 ? '0' : '') + m;
+}
+
+/**
+ * 月度赛季检查：只有「上月已通关 60 关」才在新的一月把关卡进度重置回第 1 关，
+ * 没通关则保留当前关卡。积分/段位/贴纸/收藏册/签到永不重置。
+ * 老存档首次检查只标记月份，不误触发重置。
+ * 返回 {reset, month, badges?, bonus?}
+ */
+function seasonCheck(record, config, now) {
+  if (!record) return { reset: false };
+  var cur = monthKey(now);
+  var seen = typeof record.seasonMonth === 'string' ? record.seasonMonth : '';
+  if (!seen) {
+    record.seasonMonth = cur;
+    return { reset: false, month: cur };
+  }
+  if (seen >= cur) return { reset: false, month: cur };
+  var prev = prevMonthKey(cur);
+  var total = (config && config.endgame && config.endgame.totalLevels) || 60;
+  var passed = record.clearedMonth === prev && Math.round(Number(record.cleared) || 0) >= total;
+  record.seasonMonth = cur;
+  if (!passed) return { reset: false, month: cur };
+  record.cleared = 0;
+  record.clearedMonth = '';
+  record.monthBadges = Math.max(0, Math.floor(Number(record.monthBadges) || 0)) + 1;
+  var bonus = (config && config.season && config.season.bonusScore) || 50;
+  addScore(record, bonus, config);
+  return { reset: true, month: cur, badges: record.monthBadges, bonus: bonus };
 }
 
 /** 本地日期，格式 YYYY-MM-DD，用来判断今天有没有领过贴纸 */
@@ -1167,7 +1219,10 @@ function normalizeRecord(raw) {
     feltBigCombo: !!r.feltBigCombo,
     visitedWall: !!r.visitedWall,
     lastDoubleOffer: typeof r.lastDoubleOffer === 'number' && isFinite(r.lastDoubleOffer)
-      ? Math.max(0, Math.floor(r.lastDoubleOffer)) : -1
+      ? Math.max(0, Math.floor(r.lastDoubleOffer)) : -1,
+    seasonMonth: typeof r.seasonMonth === 'string' && /^\d{4}-\d{2}$/.test(r.seasonMonth) ? r.seasonMonth : '',
+    clearedMonth: typeof r.clearedMonth === 'string' && /^\d{4}-\d{2}$/.test(r.clearedMonth) ? r.clearedMonth : '',
+    monthBadges: Math.max(0, Math.floor(Number(r.monthBadges) || 0))
   };
 }
 
@@ -1926,6 +1981,9 @@ module.exports = {
   chapterInfo: chapterInfo,
   stageFinished: stageFinished,
   canStartStage: canStartStage,
+  monthKey: monthKey,
+  prevMonthKey: prevMonthKey,
+  seasonCheck: seasonCheck,
   dailyScoreBonus: dailyScoreBonus,
   shouldOfferDouble: shouldOfferDouble,
   stickerCap: stickerCap,
@@ -4607,7 +4665,8 @@ function drawStages(ctx, width, height, theme, info, safeTop, safeBottom, menuBu
   var rank = info.rank || {};
   var subParts = [];
   if (ch.name) subParts.push('第 ' + ch.chapter + '/' + ch.chapters + ' 章 · ' + ch.name);
-  subParts.push('已通关 ' + (info.cleared || 0) + '/' + (ch.total || 60) + ' 关');
+  subParts.push('本月通关 ' + (info.cleared || 0) + '/' + (ch.total || 60) + ' 关');
+  if (info.badges > 0) subParts.push('纪念徽章 ×' + info.badges);
   if (rank.name) subParts.push(rank.name + ' · ' + (rank.score || 0) + ' 积分');
   var sub = subParts.join(' · ');
   var subFit = fitText(ctx, sub, panelW - 28, 11, 10, '400');
@@ -5313,6 +5372,8 @@ var slowUntil = 0;       // 金泡泡慢动作截止时间
 var firstPopGuide = null;// 新手首爆引导 {born}
 var stageGain = 0;       // 本关通关积分（结算翻倍用）
 var stageDoubled = false;
+var lastSeasonCheck = '';// 上次检查的月份 YYYY-MM
+var pendingSeasonModal = null; // 跨月重置提示（不打断当前弹窗）
 
 var record = logic.normalizeRecord(platform.getStorage(config.storage.record));
 if (!platform.getStorage(config.storage.record)) {
@@ -5336,6 +5397,32 @@ var flashes = [];
 var combos = [];
 
 var sys = platform.getSystemInfo();
+
+/** 月度赛季结算：仅上月通关 60 关时重置关卡进度，积分/段位永不重置 */
+function checkSeason(now) {
+  var cur = logic.monthKey(now);
+  if (cur === lastSeasonCheck) return;
+  lastSeasonCheck = cur;
+  var res = logic.seasonCheck(record, config, now);
+  if (!res.reset) return;
+  persistScore();
+  // 重置后旧关卡作废，回到首页，避免跨月后旧关超时弹失败窗
+  if (screen === 'play' || screen === 'relax') {
+    stageState = null;
+    screen = 'home';
+  }
+  var tip = {
+    title: '新月开启！', accent: config.theme.star,
+    lines: [
+      '上月通关 60 关，本月从第 1 关重新出发',
+      '段位与贴纸全保留 · 纪念徽章 ×' + res.badges + '，积分 +' + res.bonus
+    ],
+    primary: { label: '开始新一月', action: 'season-ok' }
+  };
+  if (modal || rewardFx || pendingModal) pendingSeasonModal = tip;
+  else modal = tip;
+}
+checkSeason(Date.now());
 var canvas = platform.createCanvas();
 var ctx = canvas.getContext('2d');
 canvas.width = sys.width * sys.dpr;
@@ -5654,6 +5741,7 @@ function onStageWon() {
   var lines;
   var nextModal;
   if (finale) {
+    record.clearedMonth = logic.monthKey(Date.now());
     lines = [total + ' 关全部通关，你是泡泡传奇！', '积分 +' + gain + ' · 无尽模式等你刷高分'];
     nextModal = {
       title: '闯关通关！', accent: config.theme.star,
@@ -5814,6 +5902,7 @@ function handleModalAction(action) {
   else if (action === 'back-endless') { screen = 'endless'; }
   else if (action === 'home') startHome();
   else if (action === 'stages') { screen = 'stages'; }
+  // season-ok：仅关闭新月提示，留在当前页面
 }
 
 /** 通关结算积分翻倍：玩家主动点、有实际收益的激励视频触点 */
@@ -5973,8 +6062,7 @@ function draw(now) {
     );
     (home.buttons || []).forEach(function (b) { buttons.push(b); });
     render.drawSkinTip(ctx, sys.width, sys.height, theme, skinTip, now);
-    ctx.restore();
-    return;
+    // 不提前 return：让首页弹窗（新月重置提示等）也能走末尾统一的 drawModal
   }
 
   if (mode === 'park' && park) {
@@ -6065,7 +6153,8 @@ function draw(now) {
       cleared: record.cleared, level: info.level,
       stages: logic.roundStages(config, record.cleared), themes: config.themes, unlockAt: config.endless.unlockAt,
       chapter: logic.chapterInfo(record.cleared, config),
-      rank: logic.rankInfo(record.score, config)
+      rank: logic.rankInfo(record.score, config),
+      badges: record.monthBadges || 0
     }, sys.safeTop, sys.safeBottom, sys.menuButton);
     buttons.push({ rect: panel.backButton, action: 'back' });
     if (panel.wallButton) buttons.push({ rect: panel.wallButton, action: 'wall' });
@@ -6178,8 +6267,9 @@ function draw(now) {
     if (guideBubble) render.drawGuideOverlay(ctx, sys.width, sys.height, theme, guideBubble, now);
   }
 
-  // 模态弹窗（通关/失败/解压结束/解锁无尽/无尽结算）
+  // 模态弹窗（通关/失败/解压结束/解锁无尽/新月重置）：弹窗期间屏蔽页面按钮，避免穿透误触
   if (modal) {
+    buttons = [];
     var mbtns = render.drawModal(ctx, sys.width, sys.height, theme, modal, now);
     mbtns.forEach(function (b) { buttons.push(b); });
   }
@@ -6456,12 +6546,17 @@ function prune(list, now) {
 }
 
 function update(now, dt) {
+  checkSeason(now);
   if (rewardFx && now - rewardFx.born >= rewardFx.duration) {
     rewardFx = null;
     modal = pendingModal;
     pendingModal = null;
   }
   if (rewardFx) return;
+  if (!modal && pendingSeasonModal) {
+    modal = pendingSeasonModal;
+    pendingSeasonModal = null;
+  }
   if (modal) return;
   var stepDt = dt;
   if (slowUntil && now < slowUntil) stepDt = dt * ((config.rare && config.rare.slowFactor) || 0.38);

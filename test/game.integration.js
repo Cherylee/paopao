@@ -208,23 +208,14 @@ clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getStageState().status, 'playing', '重试本关重新开始');
 assert.strictEqual(game.getStageState().stage.level, game.getRecord().cleared + 1, '重试的是当前关卡');
 
-// 失败弹窗 → 关卡进度 → 返回：不再自动重开，仍停在失败态等待选择
+// 失败弹窗期间屏蔽页面按钮，彻底杜绝从 HUD 关卡入口绕过弹窗
 clock += game.getStageState().rule.timeLimit + 200;
 game.step(clock, 16);
 fmodal = game.getModal();
 assert.ok(fmodal && fmodal.title === '差一点！', '再次失败弹窗');
 var stageBtn = game.getButtons().filter(function (b) { return b.action === 'stages'; })[0];
-assert.ok(stageBtn, '失败弹窗之外仍有 HUD 关卡入口');
-tapButton('stages');
-clock += 20; game.step(clock, 16);
-assert.strictEqual(game.getScreen(), 'stages', '进入关卡进度');
-tapButton('back');
-clock += 20; game.step(clock, 16);
-assert.strictEqual(game.getScreen(), 'play', '返回后回到闯关');
-assert.strictEqual(game.getStageState().status, 'failed', '返回后仍停在失败态，不静默重开');
-var backModal = game.getModal();
-assert.ok(backModal && backModal.title === '差一点！', '返回后重新弹出失败选择');
-assert.ok(backModal.secondary && backModal.secondary.action === 'retry', '重新给出重试选项');
+assert.ok(!stageBtn, '失败弹窗期间 HUD 关卡入口不可点击');
+assert.deepStrictEqual(game.getButtons().map(function (b) { return b.action; }), ['retry', 'revive'], '只有弹窗按钮可点');
 tapModal('retry');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getStageState().status, 'playing', '重试后恢复可玩');
@@ -388,5 +379,33 @@ assert.ok(game.getButtons().some(function (b) { return b.action === 'endless'; }
 tapButton('back');
 game.step(clock, 16);
 
+// 月度赛季：上月通关 60 关 → 次月重置回第 1 关，积分/段位/贴纸保留
+var seasonClock = new Date(2023, 10, 1, 12, 0, 0).getTime(); // 2023-11
+Date.now = function () { return seasonClock; };
+var rec = game.getRecord();
+rec.seasonMonth = '2023-11';
+rec.cleared = 60;
+rec.clearedMonth = '2023-11';
+rec.score = 900;
+rec.stickers = 6;
+seasonClock = new Date(2023, 11, 1, 12, 0, 0).getTime(); // 2023-12
+game.step(seasonClock, 16);
+assert.strictEqual(rec.cleared, 0, '跨月重置回第 1 关');
+assert.ok(rec.score >= 900, '积分不清零');
+assert.strictEqual(rec.stickers, 6, '贴纸保留');
+var sm = game.getModal();
+assert.ok(sm && sm.title === '新月开启！', '弹出新月提示');
+tapModal('season-ok');
+game.step(seasonClock, 16);
+assert.ok(!game.getModal(), '确认后关闭提示');
+// 未通关 60 关：跨月不重置、不打扰
+rec.seasonMonth = '2023-12';
+rec.cleared = 17;
+rec.clearedMonth = '';
+seasonClock = new Date(2024, 0, 1, 12, 0, 0).getTime(); // 2024-01
+game.step(seasonClock, 16);
+assert.strictEqual(rec.cleared, 17, '未通关 60 关不重置');
+assert.ok(!game.getModal(), '未通关不弹新月提示');
+
 Date.now = realNow;
-console.log('入口集成测试通过（闯关 → 通关弹窗 → 下一关 → 失败重试 → 关卡页 → 解压关 → 无尽模式 → 存档）');
+console.log('入口集成测试通过（闯关 → 通关弹窗 → 下一关 → 失败重试 → 关卡页 → 解压关 → 无尽模式 → 存档 → 月度赛季）');

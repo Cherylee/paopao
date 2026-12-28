@@ -424,8 +424,55 @@ function chainScore(count, config) {
 function createRecord() {
   return {
     cleared: 0, score: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue',
-    dailyDate: '', dailyStreak: 0, feltBigCombo: false, visitedWall: false, lastDoubleOffer: -1
+    dailyDate: '', dailyStreak: 0, feltBigCombo: false, visitedWall: false, lastDoubleOffer: -1,
+    seasonMonth: '', clearedMonth: '', monthBadges: 0
   };
+}
+
+/** 本地月份，格式 YYYY-MM，用于月度赛季结算 */
+function monthKey(now) {
+  var d = new Date(now == null ? Date.now() : now);
+  if (isNaN(d.getTime())) d = new Date();
+  var m = d.getMonth() + 1;
+  return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m;
+}
+
+/** 给定 YYYY-MM 的上一个月 */
+function prevMonthKey(key) {
+  var parts = String(key || '').split('-');
+  var y = parseInt(parts[0], 10), m = parseInt(parts[1], 10);
+  if (!y || !m) return '';
+  m -= 1;
+  if (m < 1) { m = 12; y -= 1; }
+  return y + '-' + (m < 10 ? '0' : '') + m;
+}
+
+/**
+ * 月度赛季检查：只有「上月已通关 60 关」才在新的一月把关卡进度重置回第 1 关，
+ * 没通关则保留当前关卡。积分/段位/贴纸/收藏册/签到永不重置。
+ * 老存档首次检查只标记月份，不误触发重置。
+ * 返回 {reset, month, badges?, bonus?}
+ */
+function seasonCheck(record, config, now) {
+  if (!record) return { reset: false };
+  var cur = monthKey(now);
+  var seen = typeof record.seasonMonth === 'string' ? record.seasonMonth : '';
+  if (!seen) {
+    record.seasonMonth = cur;
+    return { reset: false, month: cur };
+  }
+  if (seen >= cur) return { reset: false, month: cur };
+  var prev = prevMonthKey(cur);
+  var total = (config && config.endgame && config.endgame.totalLevels) || 60;
+  var passed = record.clearedMonth === prev && Math.round(Number(record.cleared) || 0) >= total;
+  record.seasonMonth = cur;
+  if (!passed) return { reset: false, month: cur };
+  record.cleared = 0;
+  record.clearedMonth = '';
+  record.monthBadges = Math.max(0, Math.floor(Number(record.monthBadges) || 0)) + 1;
+  var bonus = (config && config.season && config.season.bonusScore) || 50;
+  addScore(record, bonus, config);
+  return { reset: true, month: cur, badges: record.monthBadges, bonus: bonus };
 }
 
 /** 本地日期，格式 YYYY-MM-DD，用来判断今天有没有领过贴纸 */
@@ -603,7 +650,10 @@ function normalizeRecord(raw) {
     feltBigCombo: !!r.feltBigCombo,
     visitedWall: !!r.visitedWall,
     lastDoubleOffer: typeof r.lastDoubleOffer === 'number' && isFinite(r.lastDoubleOffer)
-      ? Math.max(0, Math.floor(r.lastDoubleOffer)) : -1
+      ? Math.max(0, Math.floor(r.lastDoubleOffer)) : -1,
+    seasonMonth: typeof r.seasonMonth === 'string' && /^\d{4}-\d{2}$/.test(r.seasonMonth) ? r.seasonMonth : '',
+    clearedMonth: typeof r.clearedMonth === 'string' && /^\d{4}-\d{2}$/.test(r.clearedMonth) ? r.clearedMonth : '',
+    monthBadges: Math.max(0, Math.floor(Number(r.monthBadges) || 0))
   };
 }
 
@@ -1362,6 +1412,9 @@ module.exports = {
   chapterInfo: chapterInfo,
   stageFinished: stageFinished,
   canStartStage: canStartStage,
+  monthKey: monthKey,
+  prevMonthKey: prevMonthKey,
+  seasonCheck: seasonCheck,
   dailyScoreBonus: dailyScoreBonus,
   shouldOfferDouble: shouldOfferDouble,
   stickerCap: stickerCap,

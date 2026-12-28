@@ -1462,7 +1462,8 @@ function drawStages(ctx, width, height, theme, info, safeTop, safeBottom, menuBu
   var rank = info.rank || {};
   var subParts = [];
   if (ch.name) subParts.push('第 ' + ch.chapter + '/' + ch.chapters + ' 章 · ' + ch.name);
-  subParts.push('已通关 ' + (info.cleared || 0) + '/' + (ch.total || 60) + ' 关');
+  subParts.push('本月通关 ' + (info.cleared || 0) + '/' + (ch.total || 60) + ' 关');
+  if (info.badges > 0) subParts.push('纪念徽章 ×' + info.badges);
   if (rank.name) subParts.push(rank.name + ' · ' + (rank.score || 0) + ' 积分');
   var sub = subParts.join(' · ');
   var subFit = fitText(ctx, sub, panelW - 28, 11, 10, '400');

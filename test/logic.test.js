@@ -338,6 +338,54 @@ test('stageFinished/canStartStage：60 关收束', function () {
   assert.ok(!logic.canStartStage(60, config));
 });
 
+test('monthKey/prevMonthKey：月份与上月计算', function () {
+  var may = new Date(2026, 4, 15, 12, 0, 0).getTime();
+  assert.strictEqual(logic.monthKey(may), '2026-05');
+  assert.strictEqual(logic.prevMonthKey('2026-05'), '2026-04');
+  assert.strictEqual(logic.prevMonthKey('2026-01'), '2025-12');
+});
+
+test('seasonCheck：只有上月通关 60 关才次月重置，积分/段位/贴纸永不重置', function () {
+  var may = new Date(2026, 4, 20, 12, 0, 0).getTime();
+  var jun = new Date(2026, 5, 1, 12, 0, 0).getTime();
+  var jul = new Date(2026, 6, 1, 12, 0, 0).getTime();
+
+  // 老存档首次检查只标记月份，不误清进度
+  var r = logic.createRecord();
+  r.cleared = 23; r.score = 880; r.stickers = 7; r.dailyStreak = 4;
+  assert.strictEqual(logic.seasonCheck(r, config, may).reset, false);
+  assert.strictEqual(r.seasonMonth, '2026-05');
+  assert.strictEqual(r.cleared, 23);
+
+  // 5 月未通关 60 关，6 月不重置
+  assert.strictEqual(logic.seasonCheck(r, config, jun).reset, false);
+  assert.strictEqual(r.cleared, 23, '未通关 60 关保留当前关卡');
+  assert.strictEqual(r.seasonMonth, '2026-06');
+
+  // 6 月通关 60 关
+  r.cleared = 60; r.clearedMonth = '2026-06';
+  assert.strictEqual(logic.seasonCheck(r, config, jun).reset, false, '同月不重复结算');
+  var res = logic.seasonCheck(r, config, jul);
+  assert.ok(res.reset, '上月通关 60 关，次月重置');
+  assert.strictEqual(r.cleared, 0, '关卡回到第 1 关');
+  assert.strictEqual(r.clearedMonth, '');
+  assert.strictEqual(r.monthBadges, 1, '获得 1 枚月度纪念徽章');
+  assert.strictEqual(r.score, 880 + (config.season.bonusScore || 50), '积分不清零，另给纪念奖励');
+  assert.strictEqual(r.stickers, 7, '贴纸保留');
+  assert.strictEqual(r.dailyStreak, 4, '签到天数保留');
+  assert.strictEqual(logic.rankInfo(r.score, config).name, '黄金泡', '段位不重置');
+
+  // 同月再次检查不再重置
+  assert.strictEqual(logic.seasonCheck(r, config, jul).reset, false);
+  assert.strictEqual(r.monthBadges, 1);
+
+  // 跨月未打开游戏（跳过了 8 月），9 月回来也不误重置
+  var sep = new Date(2026, 8, 1, 12, 0, 0).getTime();
+  r.cleared = 60; r.clearedMonth = '2026-07';
+  assert.strictEqual(logic.seasonCheck(r, config, sep).reset, false, '非上月通关不重置');
+  assert.strictEqual(r.cleared, 60);
+});
+
 test('rankInfo：8 段位按积分递进，带升级进度', function () {
   var r0 = logic.rankInfo(0, config);
   assert.strictEqual(r0.name, '青铜泡');

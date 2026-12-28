@@ -23,6 +23,8 @@ var slowUntil = 0;       // 金泡泡慢动作截止时间
 var firstPopGuide = null;// 新手首爆引导 {born}
 var stageGain = 0;       // 本关通关积分（结算翻倍用）
 var stageDoubled = false;
+var lastSeasonCheck = '';// 上次检查的月份 YYYY-MM
+var pendingSeasonModal = null; // 跨月重置提示（不打断当前弹窗）
 
 var record = logic.normalizeRecord(platform.getStorage(config.storage.record));
 if (!platform.getStorage(config.storage.record)) {
@@ -46,6 +48,32 @@ var flashes = [];
 var combos = [];
 
 var sys = platform.getSystemInfo();
+
+/** 月度赛季结算：仅上月通关 60 关时重置关卡进度，积分/段位永不重置 */
+function checkSeason(now) {
+  var cur = logic.monthKey(now);
+  if (cur === lastSeasonCheck) return;
+  lastSeasonCheck = cur;
+  var res = logic.seasonCheck(record, config, now);
+  if (!res.reset) return;
+  persistScore();
+  // 重置后旧关卡作废，回到首页，避免跨月后旧关超时弹失败窗
+  if (screen === 'play' || screen === 'relax') {
+    stageState = null;
+    screen = 'home';
+  }
+  var tip = {
+    title: '新月开启！', accent: config.theme.star,
+    lines: [
+      '上月通关 60 关，本月从第 1 关重新出发',
+      '段位与贴纸全保留 · 纪念徽章 ×' + res.badges + '，积分 +' + res.bonus
+    ],
+    primary: { label: '开始新一月', action: 'season-ok' }
+  };
+  if (modal || rewardFx || pendingModal) pendingSeasonModal = tip;
+  else modal = tip;
+}
+checkSeason(Date.now());
 var canvas = platform.createCanvas();
 var ctx = canvas.getContext('2d');
 canvas.width = sys.width * sys.dpr;
@@ -364,6 +392,7 @@ function onStageWon() {
   var lines;
   var nextModal;
   if (finale) {
+    record.clearedMonth = logic.monthKey(Date.now());
     lines = [total + ' 关全部通关，你是泡泡传奇！', '积分 +' + gain + ' · 无尽模式等你刷高分'];
     nextModal = {
       title: '闯关通关！', accent: config.theme.star,
@@ -524,6 +553,7 @@ function handleModalAction(action) {
   else if (action === 'back-endless') { screen = 'endless'; }
   else if (action === 'home') startHome();
   else if (action === 'stages') { screen = 'stages'; }
+  // season-ok：仅关闭新月提示，留在当前页面
 }
 
 /** 通关结算积分翻倍：玩家主动点、有实际收益的激励视频触点 */
@@ -683,8 +713,7 @@ function draw(now) {
     );
     (home.buttons || []).forEach(function (b) { buttons.push(b); });
     render.drawSkinTip(ctx, sys.width, sys.height, theme, skinTip, now);
-    ctx.restore();
-    return;
+    // 不提前 return：让首页弹窗（新月重置提示等）也能走末尾统一的 drawModal
   }
 
   if (mode === 'park' && park) {
@@ -775,7 +804,8 @@ function draw(now) {
       cleared: record.cleared, level: info.level,
       stages: logic.roundStages(config, record.cleared), themes: config.themes, unlockAt: config.endless.unlockAt,
       chapter: logic.chapterInfo(record.cleared, config),
-      rank: logic.rankInfo(record.score, config)
+      rank: logic.rankInfo(record.score, config),
+      badges: record.monthBadges || 0
     }, sys.safeTop, sys.safeBottom, sys.menuButton);
     buttons.push({ rect: panel.backButton, action: 'back' });
     if (panel.wallButton) buttons.push({ rect: panel.wallButton, action: 'wall' });
@@ -888,8 +918,9 @@ function draw(now) {
     if (guideBubble) render.drawGuideOverlay(ctx, sys.width, sys.height, theme, guideBubble, now);
   }
 
-  // 模态弹窗（通关/失败/解压结束/解锁无尽/无尽结算）
+  // 模态弹窗（通关/失败/解压结束/解锁无尽/新月重置）：弹窗期间屏蔽页面按钮，避免穿透误触
   if (modal) {
+    buttons = [];
     var mbtns = render.drawModal(ctx, sys.width, sys.height, theme, modal, now);
     mbtns.forEach(function (b) { buttons.push(b); });
   }
@@ -1166,12 +1197,17 @@ function prune(list, now) {
 }
 
 function update(now, dt) {
+  checkSeason(now);
   if (rewardFx && now - rewardFx.born >= rewardFx.duration) {
     rewardFx = null;
     modal = pendingModal;
     pendingModal = null;
   }
   if (rewardFx) return;
+  if (!modal && pendingSeasonModal) {
+    modal = pendingSeasonModal;
+    pendingSeasonModal = null;
+  }
   if (modal) return;
   var stepDt = dt;
   if (slowUntil && now < slowUntil) stepDt = dt * ((config.rare && config.rare.slowFactor) || 0.38);
