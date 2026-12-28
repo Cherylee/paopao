@@ -959,73 +959,80 @@ function mixRankColor(hex, lighten, t) {
 }
 
 /**
- * 段位可爱泡泡漫画形象：圆泡泡身体 + 眼睛/腮红/微笑，段位越高配饰越华丽
- * （黄金起小星星，钻石起钻石，星耀起闪光，王者/传奇戴皇冠）
+ * 段位 Q 版形象：白白胖胖的奶萌小泡泡，头顶戴一顶银色皇冠
+ * （不按段位染色，避免白银泡这类发灰发脏；段位越高两侧闪星越多）
  */
 function drawRankMascot(ctx, cx, cy, r, rank) {
-  var badge = (rank && rank.badge) || '#57B7F4';
   var idx = rank && typeof rank.index === 'number' ? rank.index : 0;
-  var emblem = (rank && rank.emblem) || 'ring';
   ctx.save();
 
   // 外圈柔光，让徽章像浮在卡片上
   var glow = ctx.createRadialGradient(cx, cy, r * 0.72, cx, cy, r * 1.55);
-  glow.addColorStop(0, 'rgba(255,255,255,0.72)');
-  glow.addColorStop(0.55, 'rgba(255,255,255,0.28)');
+  glow.addColorStop(0, 'rgba(255,255,255,0.85)');
+  glow.addColorStop(0.55, 'rgba(255,255,255,0.34)');
   glow.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = glow;
   ctx.beginPath();
   ctx.arc(cx, cy, r * 1.55, 0, Math.PI * 2);
   ctx.fill();
 
-  // 圆泡泡身体（左上亮、右下暗，玻璃糖质感）
-  var body = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.36, r * 0.1, cx, cy, r);
-  body.addColorStop(0, mixRankColor(badge, true, 0.62));
-  body.addColorStop(0.52, badge);
-  body.addColorStop(1, mixRankColor(badge, false, 0.22));
+  // 脚下淡蓝小影子，白泡泡在浅色卡片上也能浮起来
+  ctx.fillStyle = 'rgba(120,165,210,0.16)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + r * 0.92, r * 0.58, r * 0.13, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 奶白色泡泡身体（左上白、右下淡蓝，柔润不脏）
+  var body = ctx.createRadialGradient(cx - r * 0.34, cy - r * 0.38, r * 0.08, cx, cy, r);
+  body.addColorStop(0, '#FDFEFF');
+  body.addColorStop(0.52, '#F5FAFF');
+  body.addColorStop(0.84, '#E3F0FB');
+  body.addColorStop(1, '#CBE0F3');
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fillStyle = body;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.96)';
-  ctx.lineWidth = Math.max(1.6, r * 0.09);
+  ctx.strokeStyle = 'rgba(126,170,212,0.55)';
+  ctx.lineWidth = Math.max(1.4, r * 0.075);
   ctx.stroke();
 
   // 顶部高光
-  ctx.fillStyle = 'rgba(255,255,255,0.62)';
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
   ctx.beginPath();
-  ctx.ellipse(cx - r * 0.34, cy - r * 0.42, r * 0.26, r * 0.15, -0.5, 0, Math.PI * 2);
+  ctx.ellipse(cx - r * 0.34, cy - r * 0.42, r * 0.27, r * 0.15, -0.5, 0, Math.PI * 2);
   ctx.fill();
 
-  // 表情：两只亮眼睛（带白点）+ 腮红 + 微笑
-  var eyeY = cy - r * 0.02;
-  var eyeDx = r * 0.34;
-  var eyeR = r * 0.135;
-  ctx.fillStyle = '#35465A';
+  // Q 版表情：两只水灵大眼（大小双高光）+ 腮红 + 微笑
+  var eyeY = cy - r * 0.01;
+  var eyeDx = r * 0.33;
+  var eyeR = r * 0.155;
   [-1, 1].forEach(function (dir) {
+    ctx.fillStyle = '#3A4B63';
     ctx.beginPath();
     ctx.arc(cx + dir * eyeDx, eyeY, eyeR, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
     ctx.beginPath();
-    ctx.arc(cx + dir * eyeDx - eyeR * 0.3, eyeY - eyeR * 0.34, eyeR * 0.34, 0, Math.PI * 2);
+    ctx.arc(cx + dir * eyeDx - eyeR * 0.32, eyeY - eyeR * 0.34, eyeR * 0.4, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#35465A';
+    ctx.beginPath();
+    ctx.arc(cx + dir * eyeDx + eyeR * 0.34, eyeY + eyeR * 0.36, eyeR * 0.18, 0, Math.PI * 2);
+    ctx.fill();
   });
-  ctx.fillStyle = 'rgba(255,120,150,0.5)';
+  ctx.fillStyle = 'rgba(255,138,168,0.48)';
   [-1, 1].forEach(function (dir) {
     ctx.beginPath();
-    ctx.ellipse(cx + dir * r * 0.56, cy + r * 0.24, r * 0.17, r * 0.1, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + dir * r * 0.55, cy + r * 0.26, r * 0.18, r * 0.105, 0, 0, Math.PI * 2);
     ctx.fill();
   });
-  ctx.strokeStyle = '#35465A';
-  ctx.lineWidth = Math.max(1.3, r * 0.08);
+  ctx.strokeStyle = '#3A4B63';
+  ctx.lineWidth = Math.max(1.3, r * 0.075);
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.arc(cx, cy + r * 0.12, r * 0.26, Math.PI * 0.16, Math.PI * 0.84);
+  ctx.arc(cx, cy + r * 0.12, r * 0.25, Math.PI * 0.18, Math.PI * 0.82);
   ctx.stroke();
 
-  // 段位配饰：越往上越华丽
+  // 银色皇冠：三尖造型 + 尖顶小圆珠 + 中央冰蓝宝石
   function drawStar(px, py, rad, fill) {
     ctx.beginPath();
     for (var i = 0; i < 10; i++) {
@@ -1038,28 +1045,62 @@ function drawRankMascot(ctx, cx, cy, r, rank) {
     ctx.fillStyle = fill;
     ctx.fill();
   }
-  if (emblem === 'crown' || emblem === 'crownStar') {
-    var cw = r * 0.5;
-    var ctop = cy - r * 1.04;
+  var cw = r * 0.56;
+  var cBase = cy - r * 0.74;
+  var cTall = cy - r * 1.5;
+  var cSide = cy - r * 1.24;
+  ctx.beginPath();
+  ctx.moveTo(cx - cw, cBase);
+  ctx.lineTo(cx - cw, cSide);
+  ctx.lineTo(cx - cw * 0.42, cBase - r * 0.28);
+  ctx.lineTo(cx, cTall);
+  ctx.lineTo(cx + cw * 0.42, cBase - r * 0.28);
+  ctx.lineTo(cx + cw, cSide);
+  ctx.lineTo(cx + cw, cBase);
+  ctx.closePath();
+  var crown = ctx.createLinearGradient(cx, cTall, cx, cBase);
+  crown.addColorStop(0, '#FFFFFF');
+  crown.addColorStop(0.5, '#E3ECF5');
+  crown.addColorStop(1, '#B7C6D6');
+  ctx.fillStyle = crown;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(120,144,170,0.8)';
+  ctx.lineWidth = Math.max(1, r * 0.06);
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  // 皇冠底边银带
+  roundRect(ctx, cx - cw * 1.02, cBase - r * 0.13, cw * 2.04, r * 0.16, r * 0.07);
+  ctx.fillStyle = 'rgba(170,188,208,0.95)';
+  ctx.fill();
+  // 三颗尖顶小圆珠
+  [[cx - cw, cSide], [cx, cTall], [cx + cw, cSide]].forEach(function (p) {
     ctx.beginPath();
-    ctx.moveTo(cx - cw, ctop + r * 0.34);
-    ctx.lineTo(cx - cw, ctop - r * 0.04);
-    ctx.lineTo(cx - cw * 0.46, ctop + r * 0.12);
-    ctx.lineTo(cx, ctop - r * 0.26);
-    ctx.lineTo(cx + cw * 0.46, ctop + r * 0.12);
-    ctx.lineTo(cx + cw, ctop - r * 0.04);
-    ctx.lineTo(cx + cw, ctop + r * 0.34);
-    ctx.closePath();
-    ctx.fillStyle = '#F5C542';
+    ctx.arc(p[0], p[1], r * 0.115, 0, Math.PI * 2);
+    ctx.fillStyle = '#F8FBFF';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-    ctx.lineWidth = Math.max(1, r * 0.07);
+    ctx.strokeStyle = 'rgba(130,156,184,0.85)';
+    ctx.lineWidth = Math.max(0.9, r * 0.05);
     ctx.stroke();
-    if (emblem === 'crownStar') drawStar(cx + r * 0.92, cy - r * 0.7, r * 0.2, '#FFE27A');
+  });
+  // 中央冰蓝宝石 + 白高光
+  ctx.beginPath();
+  ctx.arc(cx, cBase - r * 0.24, r * 0.115, 0, Math.PI * 2);
+  ctx.fillStyle = '#9AD8FA';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+  ctx.lineWidth = Math.max(0.8, r * 0.04);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.04, cBase - r * 0.28, r * 0.035, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.fill();
+
+  // 段位越高，皇冠两侧的闪星越多
+  if (idx >= 4) {
+    drawStar(cx - r * 0.98, cy - r * 0.84, r * 0.2, '#D6E3F1');
+    drawStar(cx + r * 1.0, cy - r * 0.68, r * 0.15, '#E6EFF9');
   } else if (idx >= 2) {
-    // 黄金起：左上小星星；钻石/星耀起：右上再补闪光
-    drawStar(cx - r * 0.88, cy - r * 0.78, r * (idx >= 5 ? 0.28 : 0.22), '#FFE27A');
-    if (idx >= 4) drawStar(cx + r * 0.94, cy - r * 0.62, r * 0.18, '#FFFFFF');
+    drawStar(cx + r * 0.96, cy - r * 0.64, r * 0.16, '#D6E3F1');
   }
   ctx.restore();
 }
@@ -1124,8 +1165,8 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
     if (prog > 0) {
       var fillW = Math.max(barH, Math.min(barW, barW * prog));
       var barGrad = ctx.createLinearGradient(barX, barY, barX + fillW, barY);
-      barGrad.addColorStop(0, mixRankColor(data.rank.badge || theme.primary, true, 0.35));
-      barGrad.addColorStop(1, data.rank.badge || theme.primary);
+      barGrad.addColorStop(0, theme.primary || '#5AA9E6');
+      barGrad.addColorStop(1, mixRankColor(theme.primary || '#5AA9E6', true, 0.32));
       ctx.fillStyle = barGrad;
       roundRect(ctx, barX, barY, fillW, barH, barH / 2);
       ctx.fill();
@@ -1137,7 +1178,7 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
       ctx.beginPath();
       ctx.arc(knobX, barY + barH / 2, 5.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = data.rank.badge || theme.primary;
+      ctx.strokeStyle = theme.primary || '#5AA9E6';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.arc(knobX, barY + barH / 2, 5.5, 0, Math.PI * 2);
