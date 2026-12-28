@@ -8,6 +8,7 @@ var logic = require('./src/logic.js');
 var parkLogic = require('./src/park.js');
 var render = require('./src/render.js');
 var platform = require('./src/platform.js');
+var cloud = require('./src/cloud.js');
 
 var screen = 'home';     // home|play|relax|endless|stages|board
 var wallFromHome = false;
@@ -34,6 +35,22 @@ if (!platform.getStorage(config.storage.record)) {
     platform.setStorage(config.storage.record, record);
   }
 }
+
+/** 统一存档入口：打时间戳、写本地缓存、节流同步云端 */
+function saveRecord() {
+  record.updatedAt = Date.now();
+  platform.setStorage(config.storage.record, record);
+  cloud.scheduleSave(record);
+}
+
+// 启动时异步拉取云端存档，按 updatedAt 合并（云端较新则覆盖本地并写回缓存）
+cloud.init(platform, config);
+cloud.bootstrap(record, function (merged) {
+  var final = logic.mergeRecords(record, merged).record;
+  record = final;
+  platform.setStorage(config.storage.record, record);
+});
+platform.onHide(function () { cloud.flush(record); });
 
 var rankMascotImg = null; // 首页段位 Q 版形象兜底单图
 var rankMascotImgs = [];  // 8 段位各自皇冠颜色/款式的形象，按 rank.index 取用
@@ -263,7 +280,7 @@ function saveWall() {
   record.wall = park.placed.slice();
   record.walls = (park.walls || []).map(function (page) { return (page || []).slice(); });
   record.paintColor = park.paintColor || 'blue';
-  platform.setStorage(config.storage.record, record);
+  saveRecord();
 }
 
 function clearCurrentWall() {
@@ -325,7 +342,7 @@ function fmtNum(n) {
 
 /** 积分落库 + 上报到好友排行榜 */
 function persistScore() {
-  platform.setStorage(config.storage.record, record);
+  saveRecord();
   var lb = config.leaderboard || {};
   if (lb.key) {
     platform.setUserScore(lb.key, record.score || 0);
@@ -393,7 +410,7 @@ function onStageWon() {
   var rankUp = logic.addScore(record, gain, config);
   stageGain = gain;
   stageDoubled = false;
-  platform.setStorage(config.storage.record, record);
+  saveRecord();
 
   var firstEndless = logic.endlessUnlocked(config, newCleared) && newCleared === config.endless.unlockAt;
   var finale = newCleared === total;
@@ -1005,7 +1022,7 @@ function onTap(x, y) {
         wallFromHome = true;
         if (!record.visitedWall) {
           record.visitedWall = true;
-          platform.setStorage(config.storage.record, record);
+          saveRecord();
         }
         startWall();
         return;
@@ -1159,7 +1176,7 @@ function onTap(x, y) {
     var grant = logic.grantStickers(record, rare.gifts, config);
     if (grant.overflowScore > 0) skinTip = { text: '贴纸已满，折成积分 +' + grant.overflowScore, born: now, duration: 1800 };
     else skinTip = { text: '泡泡贴纸 +' + grant.added, born: now, duration: 1400 };
-    platform.setStorage(config.storage.record, record);
+    saveRecord();
   }
   if (rare.gold) {
     slowUntil = now + ((config.rare && config.rare.slowMs) || 1600);
@@ -1183,7 +1200,7 @@ function onTap(x, y) {
     if (result.count >= 4 && !record.feltBigCombo) {
       record.feltBigCombo = true;
       platform.vibrateLong();
-      platform.setStorage(config.storage.record, record);
+      saveRecord();
     }
   }
   firstPopGuide = null;
@@ -1192,7 +1209,7 @@ function onTap(x, y) {
     stageState.rule.onPop(result, now);
   } else {
     record.relaxPopped += result.count;
-    platform.setStorage(config.storage.record, record);
+    saveRecord();
   }
 
   // 励志弹句

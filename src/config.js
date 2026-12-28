@@ -331,5 +331,18 @@ module.exports = {
    * enabled=false 时隐藏首页入口，等用户量起来再开；分数仍持续上报，
    * 这样开箱就有历史数据，不用重新攒。
    */
-  leaderboard: { key: 'score', dir: 'openDataContext', enabled: false }
+  leaderboard: { key: 'score', dir: 'openDataContext', enabled: false },
+
+  /**
+   * 微信云开发存档：按 openid 隔离，换手机 / 删小程序 / 清缓存都不丢档。
+   * 在微信开发者工具开通云开发后，把 env 填成环境 ID 并设 enabled=true；
+   * 未开通或断网时自动降级为本地存档，不影响游戏。
+   * 云数据库集合权限建议设为「仅创建者可读写」（系统自动写 _openid）。
+   */
+  cloud: {
+    enabled: false,
+    env: '',
+    collection: 'player_records',
+    saveIntervalMs: 1800
+  }
 };

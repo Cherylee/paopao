@@ -265,6 +265,83 @@ function getOpenDataContextCanvas() {
   }
 }
 
+// ============ 微信云开发存档（按 openid 自动隔离） ============
+
+var cloudDocId = null; // 当前用户云端存档文档 _id，加载后缓存，写入时直接 update
+
+function cloudInit(env) {
+  if (!isWx || !wx.cloud || !env || typeof wx.cloud.init !== 'function') return false;
+  try {
+    wx.cloud.init({ env: env });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** 拉取当前用户的云端存档（集合权限「仅创建者可读写」会自动按 _openid 过滤） */
+function cloudLoad(collection, done) {
+  var cb = typeof done === 'function' ? done : noop;
+  if (!isWx || !wx.cloud || !wx.cloud.database || !collection) {
+    cb(null, null);
+    return;
+  }
+  try {
+    wx.cloud.database().collection(collection).limit(1).get({
+      success: function (res) {
+        var list = res && res.data;
+        var doc = list && list.length ? list[0] : null;
+        cloudDocId = doc && doc._id ? doc._id : null;
+        cb(null, doc);
+      },
+      fail: function (err) { cb(err || { errMsg: 'cloud load failed' }, null); }
+    });
+  } catch (e) {
+    cb(e, null);
+  }
+}
+
+/** 写入当前用户的云端存档：已有文档则 update，否则 add */
+function cloudSave(collection, data, done) {
+  var cb = typeof done === 'function' ? done : noop;
+  if (!isWx || !wx.cloud || !wx.cloud.database || !collection) {
+    cb(null);
+    return;
+  }
+  try {
+    var col = wx.cloud.database().collection(collection);
+    var clean = {};
+    Object.keys(data || {}).forEach(function (k) {
+      if (k !== '_id' && k !== '_openid') clean[k] = data[k];
+    });
+    if (cloudDocId) {
+      col.doc(cloudDocId).update({
+        data: clean,
+        success: function () { cb(null); },
+        fail: function (err) {
+          cloudDocId = null;
+          col.add({
+            data: clean,
+            success: function () { cb(null); },
+            fail: function (e) { cb(e || err); }
+          });
+        }
+      });
+    } else {
+      col.add({
+        data: clean,
+        success: function (res) {
+          cloudDocId = res && res._id ? res._id : null;
+          cb(null);
+        },
+        fail: function (err) { cb(err); }
+      });
+    }
+  } catch (e) {
+    cb(e);
+  }
+}
+
 /** 音效：转发到 audio 模块（模块内部做平台判断与静默兜底） */
 var audio = require('./audio.js');
 function unlockAudio() { audio.unlock(); }
@@ -394,6 +471,9 @@ module.exports = {
   setUserScore: setUserScore,
   postRankScore: postRankScore,
   getOpenDataContextCanvas: getOpenDataContextCanvas,
+  cloudInit: cloudInit,
+  cloudLoad: cloudLoad,
+  cloudSave: cloudSave,
   unlockAudio: unlockAudio,
   playPop: playPop,
   playCombo: playCombo,

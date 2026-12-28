@@ -425,7 +425,7 @@ function createRecord() {
   return {
     cleared: 0, score: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue',
     dailyDate: '', dailyStreak: 0, feltBigCombo: false, visitedWall: false, lastDoubleOffer: -1,
-    seasonMonth: '', clearedMonth: '', monthBadges: 0
+    seasonMonth: '', clearedMonth: '', monthBadges: 0, updatedAt: 0
   };
 }
 
@@ -653,8 +653,22 @@ function normalizeRecord(raw) {
       ? Math.max(0, Math.floor(r.lastDoubleOffer)) : -1,
     seasonMonth: typeof r.seasonMonth === 'string' && /^\d{4}-\d{2}$/.test(r.seasonMonth) ? r.seasonMonth : '',
     clearedMonth: typeof r.clearedMonth === 'string' && /^\d{4}-\d{2}$/.test(r.clearedMonth) ? r.clearedMonth : '',
-    monthBadges: Math.max(0, Math.floor(Number(r.monthBadges) || 0))
+    monthBadges: Math.max(0, Math.floor(Number(r.monthBadges) || 0)),
+    updatedAt: Math.max(0, Number(r.updatedAt) || 0)
   };
+}
+
+/** 云端与本地存档合并：按 updatedAt 取较新；时间相同取进度更高的一份，防倒退 */
+function mergeRecords(localRaw, remoteRaw) {
+  var a = normalizeRecord(localRaw);
+  var b = normalizeRecord(remoteRaw);
+  var useRemote;
+  if (b.updatedAt !== a.updatedAt) {
+    useRemote = b.updatedAt > a.updatedAt;
+  } else {
+    useRemote = b.cleared > a.cleared || (b.cleared === a.cleared && b.score > a.score);
+  }
+  return { record: useRemote ? b : a, from: useRemote ? 'cloud' : 'local' };
 }
 
 /** 通关后进入的乐园玩法：每 5 关一次，第 12 关留给无尽解锁。吹泡泡、吹爆、点破飘泡、拖进光圈轮流出现 */
@@ -1422,6 +1436,7 @@ module.exports = {
   // 闯关
   createRecord: createRecord,
   normalizeRecord: normalizeRecord,
+  mergeRecords: mergeRecords,
   dayKey: dayKey,
   canClaimDaily: canClaimDaily,
   claimDaily: claimDaily,
