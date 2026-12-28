@@ -195,7 +195,7 @@ test('贴纸墙：旧贴纸会归到格子上且不重叠', function () {
   assert.strictEqual(p.stickers, 3);
 });
 
-test('贴纸墙形状图鉴：11 种复杂图案，按贴纸数递增解锁', function () {
+test('泡泡墙形状图鉴：11 种复杂图案，样例全部直接开放', function () {
   assert.strictEqual(park.SHAPES.length, 11, '共 11 种形状');
   var heart = park.SHAPES.filter(function (s) { return s.name === '爱心'; })[0];
   assert.ok(heart, '保留爱心图案');
@@ -211,20 +211,14 @@ test('贴纸墙形状图鉴：11 种复杂图案，按贴纸数递增解锁', fu
   assert.ok(park.SHAPES[0].need >= 38, '形状图鉴 38 张起步');
   assert.ok(park.SHAPES.some(function (s) { return s.name === '蘑菇'; }), '草莓已换成蘑菇');
   assert.ok(!park.SHAPES.some(function (s) { return s.name === '草莓'; }), '不再保留草莓图案');
-  var first = park.SHAPES[0];
-  var p = park.createWall(field, { stickers: first.need }, config);
-  var unlocked = park.SHAPES.filter(function (s) { return park.shapeUnlocked(p, s); });
-  assert.strictEqual(unlocked.length, 1, '贴纸只够拼一张时只解锁一张');
-  assert.strictEqual(unlocked[0].name, first.name);
-  assert.strictEqual(park.currentShape(p).name, first.name);
-  assert.strictEqual(park.shapeUnlocked(p, heart), false, '爱心仍锁住');
-  p.stickers = park.SHAPES[1].need;
-  assert.strictEqual(park.SHAPES.filter(function (s) { return park.shapeUnlocked(p, s); }).length, 2, '贴纸够两张时解锁两张');
+  // 样例贴纸不锁定直接开放：0 贴纸也能看全部形状、选中照拼
+  var p = park.createWall(field, { stickers: 0 }, config);
+  assert.ok(park.SHAPES.every(function (s) { return park.shapeUnlocked(p, s); }), '全部形状直接开放');
+  assert.strictEqual(park.currentShape(p).name, '火箭', '默认指向第一个形状');
   p.selectedShape = 1;
-  p.stickers = first.need;
-  assert.strictEqual(park.currentShape(p).name, first.name, '贴纸减少后自动切回已解锁形状');
-  p.stickers = 0;
-  assert.strictEqual(park.currentShape(p).name, '爱心', '全部锁住时展示爱心雏形');
+  assert.strictEqual(park.currentShape(p).name, park.SHAPES[1].name, '选中的形状立即生效');
+  p.selectedShape = -1;
+  assert.strictEqual(park.currentShape(p).name, '火箭', '清掉选择回到第一个形状');
 });
 
 console.log('\n' + pass + ' 项乐园测试通过');

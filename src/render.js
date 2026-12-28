@@ -5,6 +5,15 @@
  */
 var parkLogic = require('./park.js');
 
+/** HUD 色块圆点用的简化色表（六种泡泡色） */
+var CHIP_COLORS = {
+  red: '#FF6B6B', yellow: '#FFD54A', blue: '#57B7F4',
+  green: '#67D89A', purple: '#B489F2', orange: '#FFA45C'
+};
+function colorDef2(id) {
+  return { solid: CHIP_COLORS[id] || '#CCCCCC' };
+}
+
 /** 大数字精简显示：满一万显示为「X万」 */
 function fmtScore(n) {
   n = Math.max(0, Math.round(Number(n) || 0));
@@ -55,8 +64,54 @@ function drawBackground(ctx, width, height, theme, now) {
   });
 }
 
-/** 画一个真实的有色泡泡 */
-function drawBubble(ctx, bubble, theme, now, animDuration) {
+/** 泡泡外形路径：classic 圆 / star 星星 / drop 水滴 / cube 方糖 / jelly 果冻 / gem 宝石 */
+function bubbleBodyPath(ctx, skin, cx, cy, r) {
+  var i;
+  ctx.beginPath();
+  if (skin === 'star') {
+    var inner = r * 0.52;
+    for (i = 0; i < 10; i++) {
+      var ang = -Math.PI / 2 + i * Math.PI / 5;
+      var rad = i % 2 === 0 ? r : inner;
+      var px = cx + Math.cos(ang) * rad;
+      var py = cy + Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  } else if (skin === 'drop') {
+    ctx.moveTo(cx, cy - r * 1.15);
+    ctx.quadraticCurveTo(cx + r * 0.94, cy - r * 0.1, cx + r * 0.82, cy + r * 0.42);
+    ctx.arc(cx, cy + r * 0.42, r * 0.82, 0, Math.PI, false);
+    ctx.quadraticCurveTo(cx - r * 0.94, cy - r * 0.1, cx, cy - r * 1.15);
+    ctx.closePath();
+  } else if (skin === 'cube') {
+    var s = r * 0.9;
+    roundRect(ctx, cx - s, cy - s, s * 2, s * 2, s * 0.42);
+  } else if (skin === 'jelly') {
+    // 果冻：略扁的椭圆 + 平底，像一颗会抖的布丁
+    ctx.moveTo(cx - r * 0.95, cy + r * 0.35);
+    ctx.quadraticCurveTo(cx - r * 0.95, cy - r * 0.95, cx, cy - r * 0.95);
+    ctx.quadraticCurveTo(cx + r * 0.95, cy - r * 0.95, cx + r * 0.95, cy + r * 0.35);
+    ctx.quadraticCurveTo(cx + r * 0.8, cy + r * 0.82, cx, cy + r * 0.82);
+    ctx.quadraticCurveTo(cx - r * 0.8, cy + r * 0.82, cx - r * 0.95, cy + r * 0.35);
+    ctx.closePath();
+  } else if (skin === 'gem') {
+    for (i = 0; i < 6; i++) {
+      var ga = -Math.PI / 2 + i * Math.PI / 3;
+      var gx = cx + Math.cos(ga) * r;
+      var gy = cy + Math.sin(ga) * r;
+      if (i === 0) ctx.moveTo(gx, gy);
+      else ctx.lineTo(gx, gy);
+    }
+    ctx.closePath();
+  } else {
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  }
+}
+
+/** 画一个真实的有色泡泡（skin 决定外形轮廓，颜色渐变和高光不变） */
+function drawBubble(ctx, bubble, theme, now, animDuration, skin) {
   var alpha = 1;
   var r = bubble.r;
   if (bubble.state === 'popping') {
@@ -91,9 +146,8 @@ function drawBubble(ctx, bubble, theme, now, animDuration) {
   film.addColorStop(0.94, color.base);
   film.addColorStop(0.99, color.dark);
   film.addColorStop(1, color.rim);
+  bubbleBodyPath(ctx, skin, cx, cy, r);
   ctx.fillStyle = film;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.save();
@@ -124,8 +178,7 @@ function drawBubble(ctx, bubble, theme, now, animDuration) {
   ctx.globalAlpha = alpha * 0.1;
   ctx.strokeStyle = 'rgba(255,255,255,0.6)';
   ctx.lineWidth = Math.max(0.4, r * 0.006);
-  ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.995, 0, Math.PI * 2);
+  bubbleBodyPath(ctx, skin, cx, cy, r);
   ctx.stroke();
 
   if (bubble.special === 'gold') {
@@ -223,9 +276,32 @@ function drawCombos(ctx, combos, theme, now) {
     ctx.globalAlpha = 1 - life;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '700 ' + (18 + Math.min(c.combo, 12) * 1.5) + 'px sans-serif';
-    ctx.fillStyle = c.combo >= 8 ? theme.star : (c.combo >= 4 ? theme.primary : theme.primaryDark);
-    ctx.fillText(c.combo > 1 ? c.combo + ' 连爆!' : '啪!', c.x, c.y - life * 50);
+    var big = c.combo >= 4;
+    // 4连爆以上给足反馈：字更大、带金色描边、外加一圈扩散光环，爽感拉满
+    var size = big ? (26 + Math.min(c.combo, 12) * 2) : (18 + Math.min(c.combo, 12) * 1.5);
+    var pop = big ? (1 + Math.max(0, 0.25 - life) * 1.4) : 1;
+    ctx.translate(c.x, c.y - life * 50);
+    ctx.scale(pop, pop);
+    ctx.font = '700 ' + size + 'px sans-serif';
+    ctx.fillStyle = c.combo >= 8 ? theme.star : (big ? '#FF8FB3' : theme.primary);
+    if (big) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 3;
+      ctx.strokeText(c.combo > 1 ? c.combo + ' 连爆!' : '啪!', 0, 0);
+      ctx.globalAlpha = (1 - life) * 0.5;
+      ctx.strokeStyle = c.combo >= 8 ? theme.star : '#FF8FB3';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 30 + life * 66, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1 - life;
+    }
+    ctx.fillText(c.combo > 1 ? c.combo + ' 连爆!' : '啪!', 0, 0);
+    if (big) {
+      ctx.font = '600 13px sans-serif';
+      ctx.fillStyle = theme.primaryDark;
+      ctx.fillText('+' + c.combo + ' 积分', 0, size * 0.72 + 10);
+    }
     ctx.restore();
   });
 }
@@ -356,7 +432,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     ctx.textAlign = 'left';
     ctx.font = '600 13px sans-serif';
     var wallTitleRight = titleRight;
-    if (headLeft + 40 <= wallTitleRight) ctx.fillText('贴纸墙', headLeft, layout.rowY);
+    if (headLeft + 40 <= wallTitleRight) ctx.fillText('泡泡墙', headLeft, layout.rowY);
   } else if (titleRight - headLeft >= 40) {
     ctx.textAlign = 'right';
     var head = info.mode === 'relax' ? '解压时间'
@@ -508,6 +584,37 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     ctx.fillStyle = theme.primaryDark;
     ctx.font = '700 ' + targetFit.size + 'px sans-serif';
     ctx.fillText(targetFit.text, pad + 16, panelY + 76);
+    // 规则提示可视化：目标里涉及的颜色，用真实色块圆点展示，比灰色小字直观
+    if (info.chips && info.chips.length) {
+      var chipX = pad + panelW - 16;
+      for (var ci = info.chips.length - 1; ci >= 0; ci--) {
+        var chip = info.chips[ci];
+        var cd = colorDef2(chip.colorId);
+        ctx.beginPath();
+        ctx.fillStyle = cd.solid;
+        ctx.arc(chipX - 6, panelY + 76, 6, 0, Math.PI * 2);
+        ctx.fill();
+        if (chip.bomb) {
+          // 炸弹色：红圈 + 白叉，一眼看出「不能碰」
+          ctx.strokeStyle = theme.fail;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(chipX - 6, panelY + 76, 8.5, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(chipX - 9.5, panelY + 72.5);
+          ctx.lineTo(chipX - 2.5, panelY + 79.5);
+          ctx.moveTo(chipX - 2.5, panelY + 72.5);
+          ctx.lineTo(chipX - 9.5, panelY + 79.5);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        chipX -= 20;
+      }
+    }
     ctx.fillStyle = theme.star;
     ctx.font = '700 ' + progressFit.size + 'px sans-serif';
     if (stacked) {
@@ -830,9 +937,46 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
   ctx.font = '500 12px sans-serif';
   ctx.fillText('今天先领贴纸，再接着拼、接着闯', width / 2, top + 52);
 
+  // 段位行：徽章圆点 + 段位名 + 积分 + 升级进度条 + 排行榜入口（每关积分攒上去，一直玩就能升级）
+  if (data.rank) {
+    var rankY = top + 80;
+    ctx.textAlign = 'left';
+    ctx.beginPath();
+    ctx.fillStyle = data.rank.badge || '#57B7F4';
+    ctx.arc(pad + 12, rankY, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = theme.text;
+    ctx.font = '700 13px sans-serif';
+    ctx.fillText(data.rank.name, pad + 28, rankY);
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = '500 11px sans-serif';
+    ctx.fillText(data.rank.score + ' 积分', pad + 28 + ctx.measureText(data.rank.name).width + 14, rankY);
+    var barX = pad + 118, barW = cardW - 118 - 84, barY = rankY - 3, barH = 6;
+    ctx.fillStyle = 'rgba(200,215,230,0.45)';
+    roundRect(ctx, barX, barY, barW, barH, 3);
+    ctx.fill();
+    if (data.rank.progress > 0) {
+      ctx.fillStyle = data.rank.badge || theme.primary;
+      roundRect(ctx, barX, barY, Math.max(6, barW * data.rank.progress), barH, 3);
+      ctx.fill();
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = '400 9px sans-serif';
+    if (data.rank.next) ctx.fillText('再攒 ' + data.rank.toNext + ' 分升 ' + data.rank.next, barX, rankY + 14);
+    else ctx.fillText('已是最高段位', barX, rankY + 14);
+    var rankBtnW = 66;
+    var rankRect = { x: pad + cardW - rankBtnW, y: rankY - 13, w: rankBtnW, h: 26 };
+    drawHomeMiniButton(ctx, theme, rankRect, '排行 ›');
+    buttons.push({ rect: rankRect, action: 'home-rank' });
+  }
+
   var playH = Math.max(56, Math.min(68, Math.round(height * 0.082)));
   var playW = Math.min(cardW, 340);
-  var playY = Math.round((top + bottom) / 2 - playH / 2);
+  var playY = Math.round((top + bottom) / 2 - playH / 2 + (data.rank ? 14 : 0));
   var playCenterY = playY + playH / 2;
 
   drawHomeBubbles(ctx, width, height, t, playCenterY);
@@ -914,6 +1058,17 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
     ctx.fillText(stickerFit.text, pad + 14, ry + 52);
   }
   var wallRect = { x: pad + cardW - 92, y: ry + Math.max(6, (row2H - miniH) / 2), w: 78, h: miniH };
+  // 新用户首屏曝光：泡泡墙入口带呼吸光环，引导第一屏就能感知到（点过一次就不再强调）
+  if (data.highlightWall) {
+    var glowP = 0.5 + 0.5 * Math.sin((t || 0) * 0.004);
+    ctx.save();
+    ctx.globalAlpha = 0.35 + glowP * 0.3;
+    ctx.strokeStyle = theme.star;
+    ctx.lineWidth = 2.5;
+    roundRect(ctx, wallRect.x - 4, wallRect.y - 4, wallRect.w + 8, wallRect.h + 8, (wallRect.h + 8) / 2);
+    ctx.stroke();
+    ctx.restore();
+  }
   drawHomeMiniButton(ctx, theme, wallRect, '去拼形状');
   buttons.push({ rect: wallRect, action: 'home-wall' });
 
@@ -927,7 +1082,7 @@ function overlayTop(safeTop, menuButton) {
   return top;
 }
 
-/** 关卡一览：当前这一轮的关卡 + 真实关卡号 + 解锁无尽状态 */
+/** 关卡一览：当前这一轮的关卡 + 真实关卡号 + 章节与积分段位 */
 function drawStages(ctx, width, height, theme, info, safeTop, safeBottom, menuButton) {
   ctx.save();
   ctx.fillStyle = 'rgba(45,58,74,0.5)';
@@ -951,9 +1106,13 @@ function drawStages(ctx, width, height, theme, info, safeTop, safeBottom, menuBu
   ctx.fillText('关卡进度', cx, y + 26);
   ctx.fillStyle = theme.textMuted;
   ctx.font = '400 11px sans-serif';
-  var roundSize = (info.stages && info.stages.length) || 16;
-  var roundNo = Math.floor(Math.max(0, (info.level || 1) - 1) / roundSize) + 1;
-  var sub = '当前第 ' + (info.level || 1) + ' 关 · 已通关 ' + (info.cleared || 0) + ' 关 · 第 ' + roundNo + ' 轮';
+  var ch = info.chapter || {};
+  var rank = info.rank || {};
+  var subParts = [];
+  if (ch.name) subParts.push('第 ' + ch.chapter + '/' + ch.chapters + ' 章 · ' + ch.name);
+  subParts.push('已通关 ' + (info.cleared || 0) + '/' + (ch.total || 60) + ' 关');
+  if (rank.name) subParts.push(rank.name + ' · ' + (rank.score || 0) + ' 积分');
+  var sub = subParts.join(' · ');
   var subFit = fitText(ctx, sub, panelW - 28, 11, 10, '400');
   ctx.font = '400 ' + subFit.size + 'px sans-serif';
   ctx.fillText(subFit.text, cx, y + 48);
@@ -1021,7 +1180,7 @@ function drawStages(ctx, width, height, theme, info, safeTop, safeBottom, menuBu
   return { backButton: backRect, wallButton: wallRect, endlessButton: endlessRect };
 }
 
-/** 皮肤颜色标志：纯色圆点 */
+/** 皮肤颜色标志：纯色圆点（关卡一览的主题色标记） */
 function drawSkinBadge(ctx, cx, cy, r, skin) {
   ctx.save();
   ctx.fillStyle = skin.primary;
@@ -1029,82 +1188,6 @@ function drawSkinBadge(ctx, cx, cy, r, skin) {
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
-}
-
-/** 专属皮肤弹窗：通关解锁，在解压/无尽模式装备 */
-function drawSkins(ctx, width, height, theme, info, safeTop, safeBottom, menuButton) {
-  ctx.save();
-  ctx.fillStyle = 'rgba(45,58,74,0.5)';
-  ctx.fillRect(0, 0, width, height);
-
-  var panelW = width * 0.92;
-  var minTop = overlayTop(safeTop, menuButton);
-  var panelH = Math.min(580, height - minTop - safeBottom - 20);
-  var x = (width - panelW) / 2;
-  var y = Math.max(minTop, (height - panelH) / 2 - 4);
-  var cx = width / 2;
-
-  ctx.fillStyle = theme.surface;
-  roundRect(ctx, x, y, panelW, panelH, 22);
-  ctx.fill();
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = theme.text;
-  ctx.font = '700 21px sans-serif';
-  ctx.fillText('专属皮肤', cx, y + 26);
-  ctx.fillStyle = theme.textMuted;
-  ctx.font = '400 11px sans-serif';
-  ctx.fillText('通关解锁皮肤 · 乐园和贴纸墙也能用', cx, y + 48);
-
-  var themes = info.themes || [];
-  var cleared = info.cleared || 0;
-  var bx = x + 14;
-  var bw = panelW - 28;
-  var listTop = y + 66;
-  var listBottom = y + panelH - 54;
-  var rows = Math.max(1, themes.length);
-  var rowH = Math.min(46, (listBottom - listTop) / rows);
-  var rowRects = [];
-
-  for (var i = 0; i < themes.length; i++) {
-    var s = themes[i];
-    var unlocked = cleared >= i + 1;
-    var isCur = i === info.equippedIndex;
-    var ry = listTop + i * rowH;
-    var rect = { x: bx, y: ry + 1, w: bw, h: Math.max(18, rowH - 4) };
-    rowRects.push({ index: i, rect: rect, unlocked: unlocked });
-
-    var cy = rect.y + rect.h / 2;
-    drawSkinBadge(ctx, rect.x + 20, cy, 8, s);
-
-    ctx.textAlign = 'left';
-    ctx.fillStyle = isCur ? s.primaryDark : theme.text;
-    ctx.font = (isCur ? '700 ' : '500 ') + '13px sans-serif';
-    ctx.fillText(s.name, rect.x + 40, cy);
-
-    ctx.textAlign = 'right';
-    if (isCur) {
-      ctx.fillStyle = s.primaryDark;
-      ctx.font = '600 11px sans-serif';
-      ctx.fillText('使用中', rect.x + rect.w - 14, cy);
-    } else if (unlocked) {
-      ctx.fillStyle = theme.success;
-      ctx.font = '500 11px sans-serif';
-      ctx.fillText('已解锁', rect.x + rect.w - 14, cy);
-    } else {
-      ctx.fillStyle = theme.textMuted;
-      ctx.font = '400 11px sans-serif';
-      ctx.fillText('通关第' + (i + 1) + '关', rect.x + rect.w - 14, cy);
-    }
-  }
-  ctx.restore();
-
-  var backRect = { x: cx - 128, y: y + panelH - 46, w: 112, h: 36 };
-  var wallRect = { x: cx + 16, y: backRect.y, w: 112, h: 36 };
-  drawButton(ctx, theme, backRect, '知道了', 'primary');
-  drawButton(ctx, theme, wallRect, '贴纸墙', 'ghost');
-  return { backButton: backRect, wallButton: wallRect, rows: rowRects };
 }
 
 /** 皮肤提示条 */
@@ -1134,25 +1217,25 @@ function drawSkinTip(ctx, width, height, theme, tip, now) {
   ctx.restore();
 }
 
-/** 吹泡泡：按住长大的那颗，以及已经松手飘走的泡泡 */
-function drawBlowPark(ctx, park, theme, now, colorOf) {
+/** 吹泡泡：按住长大的那颗，以及已经松手飘走的泡泡（skin 随本局泡泡外形） */
+function drawBlowPark(ctx, park, theme, now, colorOf, skin) {
   if (!park) return;
   park.bubbles.forEach(function (b) {
     drawBubble(ctx, {
       x: b.x, y: b.y, r: b.r, state: 'floating',
       color: colorOf(b.colorId)
-    }, theme, now, 260);
+    }, theme, now, 260, skin);
   });
   if (park.holding) {
     drawBubble(ctx, {
       x: park.holdX, y: park.holdY, r: park.growR, state: 'floating',
       color: colorOf('blue')
-    }, theme, now, 260);
+    }, theme, now, 260, skin);
   }
 }
 
 /** 吹爆：按住变大，接近极限时发抖，爆开后播破裂动画 */
-function drawBurstPark(ctx, park, theme, now, colorOf) {
+function drawBurstPark(ctx, park, theme, now, colorOf, skin) {
   if (!park) return;
   if (park.popping) {
     drawBubble(ctx, {
@@ -1162,7 +1245,7 @@ function drawBurstPark(ctx, park, theme, now, colorOf) {
       state: 'popping',
       popAt: park.popping.born,
       color: colorOf(park.popping.colorId)
-    }, theme, now, 260);
+    }, theme, now, 260, skin);
   }
   var colors = ['purple', 'orange', 'red', 'blue', 'green', 'yellow'];
   var shake = park.shake || 0;
@@ -1174,7 +1257,7 @@ function drawBurstPark(ctx, park, theme, now, colorOf) {
     r: park.r,
     state: 'floating',
     color: colorOf(colors[park.colorIndex % colors.length])
-  }, theme, now, 260);
+  }, theme, now, 260, skin);
   if (shake > 0.15) {
     ctx.save();
     ctx.globalAlpha = 0.18 + shake * 0.28;
@@ -1188,18 +1271,18 @@ function drawBurstPark(ctx, park, theme, now, colorOf) {
 }
 
 /** 点破飘泡：飘上来的泡泡，点中就破 */
-function drawPopPark(ctx, park, theme, now, colorOf) {
+function drawPopPark(ctx, park, theme, now, colorOf, skin) {
   if (!park) return;
   (park.bubbles || []).forEach(function (b) {
     drawBubble(ctx, {
       x: b.x, y: b.y, r: b.r, state: 'floating',
       color: colorOf(b.colorId)
-    }, theme, now, 260);
+    }, theme, now, 260, skin);
   });
 }
 
 /** 拖进光圈：把泡泡拖进发光圆圈 */
-function drawDragPark(ctx, park, theme, now, colorOf) {
+function drawDragPark(ctx, park, theme, now, colorOf, skin) {
   if (!park) return;
   ctx.save();
   ctx.strokeStyle = theme.primary;
@@ -1217,7 +1300,7 @@ function drawDragPark(ctx, park, theme, now, colorOf) {
   drawBubble(ctx, {
     x: park.bx, y: park.by, r: park.br, state: 'floating',
     color: colorOf(park.colorId)
-  }, theme, now, 260);
+  }, theme, now, 260, skin);
 }
 
 function drawWallBoard(ctx, board, theme) {
@@ -1531,7 +1614,106 @@ function drawAlbum(ctx, park, theme, now, colorOf) {
   return { thumbs: thumbs, page: page, pageCount: pageCount };
 }
 
-/** 通关奖励演出：皮肤泡泡散开，名字浮出 */
+/** 新手引导：超过 10 秒还没破第一颗泡泡时，圈住一颗泡泡告诉玩家「点它，同色全爆」 */
+function drawGuideOverlay(ctx, width, height, theme, target, now) {
+  if (!target) return;
+  var pulse = 0.5 + 0.5 * Math.sin(now * 0.005);
+  ctx.save();
+  ctx.fillStyle = 'rgba(30,40,55,0.30)';
+  ctx.fillRect(0, 0, width, height);
+  var r = target.r + 14 + pulse * 8;
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(target.x, target.y, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 0.6 + pulse * 0.4;
+  ctx.setLineDash([6, 6]);
+  ctx.beginPath();
+  ctx.arc(target.x, target.y, r + 12 + pulse * 6, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+  var labelY = Math.min(height - 120, target.y - r - 46);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(255,255,255,0.94)';
+  roundRect(ctx, width / 2 - 118, labelY - 20, 236, 40, 20);
+  ctx.fill();
+  ctx.fillStyle = theme.primaryDark;
+  ctx.font = '700 15px sans-serif';
+  ctx.fillText('点这颗泡泡，同色一起爆！', width / 2, labelY);
+  ctx.restore();
+}
+
+/**
+ * 好友排行榜弹窗。wx 下 rows 由开放数据域的 sharedCanvas 渲染；
+ * 预览环境传 sourceCanvas=null，显示自己的积分与说明。
+ */
+function drawLeaderboard(ctx, width, height, theme, info, safeTop, safeBottom, menuButton) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(45,58,74,0.5)';
+  ctx.fillRect(0, 0, width, height);
+  var panelW = width * 0.92;
+  var minTop = overlayTop(safeTop, menuButton);
+  var panelH = Math.min(560, height - minTop - safeBottom - 20);
+  var x = (width - panelW) / 2;
+  var y = Math.max(minTop, (height - panelH) / 2 - 4);
+  var cx = width / 2;
+
+  ctx.fillStyle = theme.surface;
+  roundRect(ctx, x, y, panelW, panelH, 22);
+  ctx.fill();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = theme.text;
+  ctx.font = '700 21px sans-serif';
+  ctx.fillText('好友排行榜', cx, y + 26);
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '400 11px sans-serif';
+  ctx.fillText('按累计积分排名 · 攒积分就能往上爬', cx, y + 48);
+
+  var listX = x + 16;
+  var listW = panelW - 32;
+  var listY = y + 66;
+  var listH = panelH - 66 - 56;
+  var clipTop = listY + 8;
+  ctx.save();
+  roundRect(ctx, listX, listY, listW, listH, 14);
+  ctx.clip();
+  if (info.canvas) {
+    // 开放数据域把好友名单画在 sharedCanvas 上，这里整块贴进来
+    var cw = info.canvas.width, ch = info.canvas.height;
+    var scale = Math.min(listW / cw, listH / ch);
+    var dw = cw * scale, dh = ch * scale;
+    ctx.drawImage(info.canvas, listX + (listW - dw) / 2, listY + (listH - dh) / 2, dw, dh);
+  } else {
+    ctx.fillStyle = 'rgba(245,166,35,0.12)';
+    roundRect(ctx, listX + 10, clipTop, listW - 20, 56, 12);
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = theme.text;
+    ctx.font = '700 14px sans-serif';
+    ctx.fillText('我的积分  ' + (info.score || 0), listX + 24, clipTop + 24);
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = '500 11px sans-serif';
+    ctx.fillText(info.rankName ? ('当前段位 · ' + info.rankName) : '继续闯关攒积分', listX + 24, clipTop + 42);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = '500 12px sans-serif';
+    ctx.fillText('好友排行需要在小游戏里查看', cx, clipTop + 96);
+    ctx.fillText('邀请好友一起来比比谁的积分高', cx, clipTop + 118);
+  }
+  ctx.restore();
+  ctx.restore();
+
+  var backRect = { x: cx - 70, y: y + panelH - 44, w: 140, h: 36 };
+  drawButton(ctx, theme, backRect, '知道了', 'primary');
+  return { backButton: backRect };
+}
+
+/** 通关奖励演出：泡泡散开 + 标题浮出 */
 function drawRewardFx(ctx, width, height, theme, fx, now) {
   if (!fx) return null;
   var age = now - fx.born;
@@ -1555,19 +1737,18 @@ function drawRewardFx(ctx, width, height, theme, fx, now) {
   }
   ctx.globalAlpha = Math.min(1, t / 0.25);
   var cardW = Math.min(width * 0.72, 240);
-  var cardH = fx.skinName ? 78 : 52;
   ctx.fillStyle = 'rgba(255,255,255,0.94)';
-  roundRect(ctx, cx - cardW / 2, cy + 86, cardW, cardH, 16);
+  roundRect(ctx, cx - cardW / 2, cy + 86, cardW, 56, 16);
   ctx.fill();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = theme.text;
   ctx.font = '700 22px sans-serif';
-  ctx.fillText(fx.title || '通关！', cx, cy + (fx.skinName ? 112 : 112));
-  if (fx.skinName) {
+  ctx.fillText(fx.title || '通关！', cx, cy + 114);
+  if (fx.sub) {
     ctx.fillStyle = theme.primaryDark;
-    ctx.font = '600 14px sans-serif';
-    ctx.fillText('解锁皮肤 · ' + fx.skinName, cx, cy + 140);
+    ctx.font = '600 13px sans-serif';
+    ctx.fillText(fx.sub, cx, cy + 132);
   }
   ctx.restore();
   return true;
@@ -1589,7 +1770,8 @@ module.exports = {
   drawModal: drawModal,
   drawHome: drawHome,
   drawStages: drawStages,
-  drawSkins: drawSkins,
+  drawGuideOverlay: drawGuideOverlay,
+  drawLeaderboard: drawLeaderboard,
   drawSkinTip: drawSkinTip,
   drawSkinBadge: drawSkinBadge,
   drawBlowPark: drawBlowPark,

@@ -225,6 +225,46 @@ function vibrateShort() {
   else noop();
 }
 
+/** 重震动反馈：4 连爆等大反馈时用 */
+function vibrateLong() {
+  if (isWx && wx.vibrateLong) wx.vibrateLong();
+  else noop();
+}
+
+// ============ 好友排行榜（开放数据域） ============
+
+/** 把累计积分上报到好友云存储，开放数据域用同一个 key 读出来排名 */
+function setUserScore(key, score) {
+  if (!isWx || !wx.setUserCloudStorage) return;
+  try {
+    wx.setUserCloudStorage({
+      KVDataList: [{ key: key, value: String(Math.max(0, Math.floor(Number(score) || 0))) }]
+    });
+  } catch (e) { /* 上报失败不影响游戏 */ }
+}
+
+/** 通知开放数据域刷新好友排行（带上我的最新积分） */
+function postRankScore(dir, key, score) {
+  if (!isWx || !wx.getOpenDataContext) return;
+  try {
+    wx.getOpenDataContext().postMessage({
+      type: 'rank',
+      key: key,
+      score: Math.max(0, Math.floor(Number(score) || 0))
+    });
+  } catch (e) { /* 忽略 */ }
+}
+
+/** 开放数据域的 sharedCanvas：主域把它贴到排行榜弹窗里 */
+function getOpenDataContextCanvas() {
+  if (!isWx || !wx.getOpenDataContext) return null;
+  try {
+    return wx.getOpenDataContext().canvas || null;
+  } catch (e) {
+    return null;
+  }
+}
+
 /** 音效：转发到 audio 模块（模块内部做平台判断与静默兜底） */
 var audio = require('./audio.js');
 function unlockAudio() { audio.unlock(); }
@@ -350,6 +390,10 @@ module.exports = {
   onShareTimeline: onShareTimeline,
   onHide: onHide,
   vibrateShort: vibrateShort,
+  vibrateLong: vibrateLong,
+  setUserScore: setUserScore,
+  postRankScore: postRankScore,
+  getOpenDataContextCanvas: getOpenDataContextCanvas,
   unlockAudio: unlockAudio,
   playPop: playPop,
   playCombo: playCombo,

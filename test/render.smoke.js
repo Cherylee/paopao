@@ -92,7 +92,7 @@ sizes.forEach(function (sz) {
   render.drawWall(ctx, Object.assign({}, wallBase, { placed: [{ x: wl.grid.x + 20, y: wl.grid.y + 20, r: 8, colorId: 'red' }], viewAlbum: -1 }), theme, 1000, colorStub);
   var guide = render.drawWall(ctx, Object.assign({}, wallBase, { placed: [], stickers: parkLogic.SHAPES[0].need, selectedShape: 0, viewAlbum: -1 }), theme, 1000, colorStub);
   assert.strictEqual(guide.shapes.length, 11, '形状图鉴展示 11 种形状');
-  assert.strictEqual(guide.shapes.filter(function (card) { return card.unlocked; }).length, 1, '贴纸只够拼一张时只解锁一张');
+  assert.strictEqual(guide.shapes.filter(function (card) { return card.unlocked; }).length, 11, '泡泡墙样例全部直接开放');
   assert.ok(guide.shapes.every(function (card) { return card.rect.y + card.rect.h <= wl.sample.y + wl.sample.h + 1; }), '形状卡片不超出图鉴条带');
   assert.ok(wl.board.w >= wl.sample.h, '拼图画板横向铺满，图鉴为下方横条 ' + w);
   var albumWalls = [];
@@ -100,7 +100,7 @@ sizes.forEach(function (sz) {
   var albumDraw = render.drawAlbum(ctx, { field: { x: 0, y: 180, w: w, h: 280 }, grid: { cols: 10, rows: 12 }, albumPage: 1, walls: albumWalls }, theme, 1000, function () { return config.colors[1]; });
   if (!(albumDraw.pageCount >= 2)) throw new Error('收藏册分页无效 ' + w);
   if (albumDraw.thumbs.some(function (thumb) { return thumb.rect.h < 70; })) throw new Error('收藏册缩略图过小 ' + w);
-  render.drawRewardFx(ctx, w, h, theme, { born: 1000, duration: 1400, title: '通关！', skinName: '森林薄荷', colors: config.colors }, 1400);
+  render.drawRewardFx(ctx, w, h, theme, { born: 1000, duration: 1400, title: '通关！', sub: '新主题 · 森林薄荷', colors: config.colors }, 1400);
   ok('乐园与奖励演出 ' + w + 'x' + h);
   var endlessHudBtns = render.drawHud(ctx, w, theme, endlessHud, 20);
   assert.ok(endlessHudBtns.playButton && endlessHudBtns.playButton.w >= 56, '无尽 HUD 有闯关入口 ' + w);
@@ -140,13 +140,18 @@ sizes.forEach(function (sz) {
   }, 20, 0);
   ok('关卡一览 ' + w + 'x' + h);
 
-  render.drawSkins(ctx, w, h, theme, {
-    cleared: 3, themes: config.themes, equippedIndex: 0
-  }, 20, 0);
-  ok('皮肤弹窗 ' + w + 'x' + h);
-
   render.drawSkinTip(ctx, w, h, theme, { text: '已切换皮肤', born: 1000, duration: 1600 }, 1100);
   ok('皮肤提示 ' + w + 'x' + h);
+
+  // 泡泡外形皮肤：六种外形路径不抛错
+  config.bubbleSkins.forEach(function (sk) {
+    render.drawBubble(ctx, { x: 100, y: 200, r: 30, state: 'floating', color: config.colors[0] }, theme, 1000, 260, sk);
+  });
+  ok('泡泡外形 ' + w + 'x' + h);
+
+  // 好友排行榜面板（无开放数据域时降级预览）
+  render.drawLeaderboard(ctx, w, h, theme, { myScore: 320, myRank: 3, canvas: null, loading: false, failed: true }, 20, 0, null);
+  ok('排行榜面板 ' + w + 'x' + h);
 
   var homeOpen = render.drawHome(ctx, w, h, theme, {
     canClaim: true, reward: 3, dailyLine: '今天可领 3 张贴纸',

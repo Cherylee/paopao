@@ -305,12 +305,83 @@ test('parkKind：乐园四种玩法轮流出现', function () {
   assert.strictEqual(logic.parkKind(25), 'blow');
 });
 
-test('roundStages：第65关显示当前这一轮', function () {
-  var rows = logic.roundStages(config, 64);
-  assert.strictEqual(rows.length, 16);
-  assert.strictEqual(rows[0].level, 65);
+test('roundStages：只展示到 60 关终点，末轮不超界', function () {
+  // 通关 59 关（正在打第 60 关）：最后一轮 49~60，共 12 行，不出现 61 关
+  var rows = logic.roundStages(config, 59);
+  assert.strictEqual(rows.length, 12);
   assert.strictEqual(rows[0].name, '色彩入门');
-  assert.strictEqual(rows[15].level, 80);
+  assert.strictEqual(rows[11].level, 60);
+  // 通关 20 关：第 2 轮 17~32
+  var mid = logic.roundStages(config, 20);
+  assert.strictEqual(mid.length, 16);
+  assert.strictEqual(mid[0].level, 17);
+});
+
+test('chapterInfo：60 关 = 5 章 × 12 关', function () {
+  var c1 = logic.chapterInfo(0, config);
+  assert.strictEqual(c1.chapter, 1);
+  assert.strictEqual(c1.chapters, 5);
+  assert.strictEqual(c1.total, 60);
+  assert.strictEqual(c1.name, '初识泡泡');
+  var c3 = logic.chapterInfo(30, config);
+  assert.strictEqual(c3.chapter, 3);
+  assert.strictEqual(c3.name, '连爆高手');
+  var c5 = logic.chapterInfo(59, config);
+  assert.strictEqual(c5.chapter, 5);
+  assert.strictEqual(c5.name, '泡泡传奇');
+});
+
+test('stageFinished/canStartStage：60 关收束', function () {
+  assert.ok(!logic.stageFinished(0, config));
+  assert.ok(!logic.stageFinished(59, config));
+  assert.ok(logic.stageFinished(60, config));
+  assert.ok(!logic.canStartStage(60, config));
+});
+
+test('rankInfo：8 段位按积分递进，带升级进度', function () {
+  var r0 = logic.rankInfo(0, config);
+  assert.strictEqual(r0.name, '气泡仔');
+  assert.strictEqual(r0.index, 0);
+  assert.strictEqual(r0.toNext, 300);
+  var r1 = logic.rankInfo(300, config);
+  assert.strictEqual(r1.name, '水珠');
+  var r7 = logic.rankInfo(10000, config);
+  assert.strictEqual(r7.name, '皇冠泡泡');
+  assert.strictEqual(r7.next, null);
+  assert.strictEqual(r7.progress, 1);
+  var mid = logic.rankInfo(150, config);
+  assert.ok(mid.progress > 0 && mid.progress < 1, '进度在 0~1 之间');
+});
+
+test('addScore：加积分并返回是否升段位', function () {
+  var rec = logic.createRecord();
+  var up = logic.addScore(rec, 300, config);
+  assert.ok(up.up, '300 分升到水珠');
+  assert.strictEqual(up.rank.name, '水珠');
+  var no = logic.addScore(rec, 5, config);
+  assert.ok(!no.up, '小积分不升段');
+  assert.strictEqual(rec.score, 305);
+});
+
+test('comboScore/goldScore/stageClearScore：积分规则', function () {
+  assert.strictEqual(logic.comboScore(1, config), 0, '落单不计分');
+  assert.strictEqual(logic.comboScore(4, config), 4, 'n 连爆 = n 分');
+  assert.strictEqual(logic.comboScore(12, config), 12);
+  assert.strictEqual(logic.goldScore(config), 5);
+  assert.strictEqual(logic.stageClearScore(config), 10);
+});
+
+test('grantStickers：贴纸上限自动折积分', function () {
+  var rec = logic.createRecord();
+  var g1 = logic.grantStickers(rec, 5, config);
+  assert.strictEqual(g1.added, 5);
+  assert.strictEqual(rec.stickers, 5);
+  rec.stickers = config.stickerCap - 2;
+  var g2 = logic.grantStickers(rec, 5, config);
+  assert.strictEqual(g2.added, 2, '只补到上限');
+  assert.strictEqual(g2.overflowScore, 6, '超出的 3 张按 2 分/张折算');
+  assert.strictEqual(rec.stickers, config.stickerCap);
+  assert.strictEqual(rec.score, 6);
 });
 
 test('describeStage：循环关说明跟当前目标一致', function () {
@@ -331,13 +402,20 @@ test('bigBubble：只有够大的目标色计数', function () {
   assert.strictEqual(ss.rule.hud().progress, '1/' + ss.stage.params.count);
 });
 
-test('mustChain：落单失败，连爆计数', function () {
+test('mustChain：放宽后落单不失败、不计次，连爆计数', function () {
   var ss = logic.createStage(config, 13, FIELD, seededRng(2), 1000, false);
-  assert.ok(ss.rule.localPop, '不许落单只用局部连锁');
+  assert.strictEqual(ss.stage.name, '连爆冲锋');
+  assert.ok(!ss.rule.localPop, '放宽后同色全屏连爆，不再限制相邻');
   ss.rule.onPop({ colorId: 'blue', count: ss.stage.params.minChain }, 1100);
-  assert.ok(!ss.rule.checkFail());
+  assert.ok(!ss.rule.checkFail(), '不因落单失败');
+  var counted = ss.rule.hud().progress;
   ss.rule.onPop({ colorId: 'red', count: 1 }, 1200);
-  assert.ok(ss.rule.checkFail(), '点到落单失败');
+  assert.ok(!ss.rule.checkFail(), '落单也不失败（挫败感来源已移除）');
+  assert.strictEqual(ss.rule.hud().progress, counted, '落单不计次');
+  for (var i = 0; i < ss.stage.params.times; i++) {
+    ss.rule.onPop({ colorId: 'red', count: ss.stage.params.minChain }, 1300 + i * 100);
+  }
+  assert.ok(ss.rule.checkWin(), '连爆次数够了通关');
 });
 
 test('switchTarget：当前颜色凑满后才换下一种', function () {
@@ -351,7 +429,7 @@ test('switchTarget：当前颜色凑满后才换下一种', function () {
   assert.strictEqual(ss.rule.mainColor, 'blue', '换色后主色跟着变');
 });
 
-test('每日贴纸：同一天只能领一次，隔天可再领', function () {
+test('每日贴纸：同一天只能领一次，隔天可再领，附签到积分', function () {
   var rec = logic.createRecord();
   var day1 = new Date(2026, 11, 25, 10, 0, 0).getTime();
   var day2 = new Date(2026, 11, 26, 9, 0, 0).getTime();
@@ -359,12 +437,16 @@ test('每日贴纸：同一天只能领一次，隔天可再领', function () {
   assert.ok(logic.canClaimDaily(rec, day1), '新存档当天可领');
   assert.strictEqual(logic.claimDaily(rec, config, day1), 3);
   assert.strictEqual(rec.stickers, 3);
+  assert.strictEqual(rec.score, logic.dailyScoreBonus(rec, config), '签到同时加积分');
   assert.strictEqual(rec.dailyStreak, 1);
   assert.strictEqual(logic.claimDaily(rec, config, day1), 0, '同一天不能再领');
   assert.strictEqual(rec.stickers, 3);
   assert.ok(logic.canClaimDaily(rec, day2), '第二天可再领');
+  var scoreBefore = rec.score;
   assert.strictEqual(logic.claimDaily(rec, config, day2), 3);
   assert.strictEqual(rec.dailyStreak, 2, '连续领取天数累加');
+  assert.strictEqual(logic.dailyScoreBonus(rec, config), 5, '连续 2 天签到积分升档');
+  assert.ok(rec.score > scoreBefore);
   assert.strictEqual(logic.claimDaily(rec, config, day4), 3);
   assert.strictEqual(rec.dailyStreak, 1, '中间断了就重新算');
 });
@@ -438,11 +520,11 @@ test('reviveStage：失败后补时并清掉失败状态', function () {
   precise.status = 'failed';
   logic.reviveStage(precise, 1200, 20000);
   assert.ok(!precise.rule.checkFail(precise.game, 1200), '精准关复活后还能再戳');
-  var chain = logic.createStage(config, 13, FIELD, seededRng(2), 1000, false);
-  chain.rule.onPop({ colorId: 'red', count: 1 }, 1100);
-  chain.status = 'failed';
-  logic.reviveStage(chain, 1200, 20000);
-  assert.ok(!chain.rule.checkFail(), '落单失败复活后可继续');
+  var keep = logic.createStage(config, 10, FIELD, seededRng(2), 1000, false);
+  keep.rule.checkFail(keep.game, 1000 + keep.stage.params.window * 1000 + 100);
+  keep.status = 'failed';
+  logic.reviveStage(keep, 8100, 20000);
+  assert.ok(!keep.rule.checkFail(keep.game, 8100), '连击关复活后窗口重置');
 });
 
 test('createStage 解压关：纯戳无目标', function () {

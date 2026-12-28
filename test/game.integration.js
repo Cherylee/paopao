@@ -137,7 +137,10 @@ while (!game.getModal() && tries < 200) {
 waitModal(2500);
 var modal = game.getModal();
 assert.ok(modal, '应出现通关弹窗');
-assert.strictEqual(modal.title, '通关！', '通关弹窗标题');
+assert.strictEqual(modal.title, '第 1 关通关！', '通关弹窗标题带关卡数');
+assert.ok(modal.lines[0].indexOf('积分 +') >= 0, '通关弹窗第一行是积分');
+assert.ok(modal.lines[1] && modal.lines[1].length > 0, '通关弹窗带下一局钩子');
+assert.ok(modal.extra && modal.extra.action === 'double-score', '通关弹窗有积分翻倍入口');
 assert.strictEqual(game.getRecord().cleared, cleared0 + 1, '通关数+1');
 assert.strictEqual(game.getSharePayload().title, '我通关了第' + game.getRecord().cleared + '关，你能过几关？', '通关后分享文案带当前关数');
 
@@ -253,10 +256,9 @@ tap(wallBacks[wallBacks.length - 1].rect.x + 20, wallBacks[wallBacks.length - 1]
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getMode(), 'play', '底部返回游戏可回闯关');
 
-// 形状图鉴：贴纸只够拼一张时只解锁一张，其余显示锁住雏形
-var firstShape = parkLogic.SHAPES[0];
+// 形状图鉴：泡泡墙样例全部直接开放，随时可以选用任意形状
 var heartShape = parkLogic.SHAPES.filter(function (s) { return s.name === '爱心'; })[0];
-game.getRecord().stickers = firstShape.need;
+game.getRecord().stickers = parkLogic.SHAPES[0].need;
 game.startWall();
 game.step(clock, 16);
 var shapeCards = game.getButtons().filter(function (b) { return b.action === 'wall-shape'; });
@@ -284,21 +286,19 @@ var byX = bottomRects.slice().sort(function (a, b) { return a.x - b.x; });
 for (var bi = 1; bi < byX.length; bi++) {
   assert.ok(byX[bi].x >= byX[bi - 1].x + byX[bi - 1].w, '底部按钮不重叠');
 }
-var lockedHeart = shapeCards.filter(function (b) { return b.index === heartShape.index; })[0];
-tap(lockedHeart.rect.x + lockedHeart.rect.w / 2, lockedHeart.rect.y + lockedHeart.rect.h / 2);
+// 样例全开放：贴纸再少也能直接选用爱心
+game.getRecord().stickers = 0;
+game.startWall();
+game.step(clock, 16);
+var heartCard = game.getButtons().filter(function (b) { return b.action === 'wall-shape' && b.index === heartShape.index; })[0];
+assert.ok(heartCard && heartCard.unlocked !== false, '爱心样例直接开放');
+tap(heartCard.rect.x + heartCard.rect.w / 2, heartCard.rect.y + heartCard.rect.h / 2);
 clock += 20; game.step(clock, 16);
-assert.notStrictEqual(game.getPark().selectedShape, heartShape.index, '贴纸不够时爱心不能解锁');
+assert.strictEqual(game.getPark().selectedShape, heartShape.index, '零贴纸也能直接选用爱心');
 var firstCard = game.getButtons().filter(function (b) { return b.action === 'wall-shape' && b.index === 0; })[0];
 tap(firstCard.rect.x + firstCard.rect.w / 2, firstCard.rect.y + firstCard.rect.h / 2);
 clock += 20; game.step(clock, 16);
-assert.strictEqual(game.getPark().selectedShape, 0, '贴纸够时可选用' + firstShape.name);
-game.getRecord().stickers = heartShape.need;
-game.startWall();
-game.step(clock, 16);
-var unlockedHeart = game.getButtons().filter(function (b) { return b.action === 'wall-shape' && b.index === heartShape.index; })[0];
-tap(unlockedHeart.rect.x + unlockedHeart.rect.w / 2, unlockedHeart.rect.y + unlockedHeart.rect.h / 2);
-clock += 20; game.step(clock, 16);
-assert.strictEqual(game.getPark().selectedShape, heartShape.index, '贴纸够时解锁爱心');
+assert.strictEqual(game.getPark().selectedShape, 0, '随时可以换回' + parkLogic.SHAPES[0].name);
 
 game.getRecord().stickers = 0;
 game.startWall();
@@ -321,30 +321,43 @@ game.startEndless();
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getMode(), 'endless', '进入无尽模式');
 assert.ok(game.getGame(), '无尽模式有泡泡场');
-// 无尽模式戳泡泡累加 relaxPopped
+// 无尽模式戳泡泡累加 relaxPopped，且攒积分
 var rp0 = game.getRecord().relaxPopped;
+var score0 = game.getRecord().score || 0;
 var eb = findBubble();
 if (eb) { eb.x = 160; eb.y = 400; eb.baseX = 160; tap(160, 400); }
 clock += 20; game.step(clock, 16);
 assert.ok(game.getRecord().relaxPopped >= rp0, '解压戳破数累加');
-// 无尽模式右侧固定「闯关」入口，一步回到当前关卡
+assert.ok((game.getRecord().score || 0) >= score0, '无尽模式也在攒积分');
+// 无尽模式右侧固定「闯关」入口
 var goPlay = game.getButtons().filter(function (b) { return b.action === 'go-play'; })[0];
 assert.ok(goPlay, '无尽模式有返回闯关的入口');
 var levelBtn = game.getButtons().filter(function (b) { return b.action === 'stages'; })[0];
 assert.ok(goPlay.rect.x > levelBtn.rect.x + levelBtn.rect.w, '闯关入口在 HUD 右侧，不与关卡按钮重叠');
+// 离开无尽先弹结算（含积分翻倍入口），再进关卡进度
 tapButton('stages');
 game.step(clock, 16);
-assert.strictEqual(game.getScreen(), 'stages', '无尽模式可打开关卡进度');
+var esModal = game.getModal();
+assert.ok(esModal && esModal.title === '无尽结算', '离开无尽先弹结算');
+assert.ok(esModal.primary && esModal.primary.action === 'next', '结算弹窗可继续闯关');
+assert.ok(esModal.secondary && esModal.secondary.action === 'stages', '结算弹窗可去关卡进度');
+tapModal('stages');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'stages', '结算后进入关卡进度');
+// 关卡进度页点「闯关」：页面按钮直接一步回闯关，不重复弹结算
 tapButton('go-play');
 clock += 20; game.step(clock, 16);
-assert.strictEqual(game.getMode(), 'play', '关卡进度页也能一步回闯关');
+assert.strictEqual(game.getMode(), 'play', '关卡进度页一步回闯关');
 assert.strictEqual(game.getStageState().stage.level, game.getRecord().cleared + 1, '从当前关卡继续');
-// 直接点 HUD「闯关」
+// 直接点 HUD「闯关」：同样先结算再回闯关
 game.startEndless();
 clock += 20; game.step(clock, 16);
 tapButton('go-play');
 clock += 20; game.step(clock, 16);
-assert.strictEqual(game.getMode(), 'play', 'HUD 闯关入口回到闯关玩法');
+assert.ok(game.getModal(), 'HUD 闯关入口先弹无尽结算');
+tapModal('next');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getMode(), 'play', '结算确认后回到闯关玩法');
 assert.ok(!game.getButtons().some(function (b) { return b.action === 'go-play'; }), '闯关模式下不显示该入口');
 
 // 关卡一览页：通关12关后有无尽入口

@@ -1,6 +1,7 @@
 /**
  * 全局配置：闯关模式——16 种独特玩法、每关一套主题视觉、每 5 关解压、通关 12 关解锁无尽。
- * 等级 = 通关数。皮肤通关解锁，在解压/无尽模式里装备。
+ * 闯关线在 60 关收束（5 章×12 关），之后主打无尽模式刷积分；积分决定 8 段位泡泡等级。
+ * 泡泡外形（皮肤）每局随机切换；主题背景仍随关卡轮换。
  */
 
 module.exports = {
@@ -179,11 +180,48 @@ module.exports = {
         spots: ['rgba(226,208,248,0.48)', 'rgba(255,214,236,0.44)', 'rgba(212,238,255,0.42)'] }
   ],
 
-  /** 通关数对应称号，超出沿用最后一个 */
+  /** 通关数对应称号（关卡一览里展示），超出沿用最后一个 */
   titles: [
     '初出茅庐', '渐入佳境', '身手不凡', '连爆高手', '独当一面',
     '泡泡达人', '出类拔萃', '登峰造极', '傲视群雄', '传说泡泡侠'
   ],
+
+  /**
+   * 积分规则：通关 +10；一次 n 连爆 +n 分（n≥2）；金泡泡 +5；每日签到按连续天数 3/5/8。
+   * 积分只涨不清零，对应 8 个段位（见 ranks），排行与结算弹窗都基于它。
+   */
+  scoreRule: {
+    perStage: 10,
+    comboPerBubble: 1,
+    gold: 5,
+    dailySteps: [3, 5, 8]
+  },
+
+  /** 8 段位泡泡等级：按累计积分解锁，min 为进入该段位的积分门槛；每级专属文案 */
+  ranks: [
+    { name: '气泡仔', min: 0, badge: '#57B7F4', line: '每一颗泡泡，都是新的开始' },
+    { name: '水珠', min: 300, badge: '#3FB9A8', line: '水灵灵的手感，越来越稳了' },
+    { name: '珍珠', min: 800, badge: '#E8DFCE', line: '圆润有光泽，连爆也更顺了' },
+    { name: '珊瑚', min: 1600, badge: '#FF8FA3', line: '红得发亮的实力，藏都藏不住' },
+    { name: '海贝', min: 2800, badge: '#F5C542', line: '张开贝壳，高分都在里面' },
+    { name: '水晶', min: 4500, badge: '#9B7BD8', line: '透亮的心，配透亮的操作' },
+    { name: '大钻石', min: 6800, badge: '#6FC3DF', line: '又硬又闪，手速已封顶' },
+    { name: '皇冠泡泡', min: 10000, badge: '#F0B13C', line: '泡泡之王的皇冠，为你而戴' }
+  ],
+
+  /** 闯关线终点：60 关收束 = 5 章 × 12 关；通关后主打无尽刷积分 */
+  endgame: {
+    totalLevels: 60,
+    chapterSize: 12,
+    chapterNames: ['初识泡泡', '色彩进阶', '连爆高手', '消除大师', '泡泡传奇']
+  },
+
+  /** 泡泡外形款式（非主题皮肤）：每局随机切换一款，经典圆/星星/水滴/方糖/果冻/宝石 */
+  bubbleSkins: ['classic', 'star', 'drop', 'cube', 'jelly', 'gem'],
+
+  /** 泡泡贴纸收集上限：满了以后新贴纸自动折成积分（每张 +2 分） */
+  stickerCap: 200,
+  stickerToScore: 2,
 
   /**
    * 前 16 关编排：每关一种独特玩法，params.time 为秒。
@@ -200,14 +238,14 @@ module.exports = {
     { rule: 'avoidColor',   name: '避雷指南', theme: 3, brief: '一次至少戳破7个才计数，凑满78个，紫色不能碰', params: { count: 78, minPop: 7, bomb: 'purple', time: 44 } },
     { rule: 'bigChain',     name: '大爆炸',   theme: 4, brief: '制造3次大连爆，一次至少爆9个', params: { times: 3, minSize: 9, time: 60 } },
     { rule: 'speed',        name: '极速时刻', theme: 5, brief: '限时戳破162个，同色连爆都算进去', params: { count: 162, time: 38 } },
-    { rule: 'orderColor',   name: '顺序色',   theme: 6, brief: '按红→黄→蓝走两轮，每次至少3个；点错清零，点红可重来', params: { order: ['red', 'yellow', 'blue'], minBurst: 3, laps: 2, time: 58 } },
+    { rule: 'orderColor',   name: '顺序色',   theme: 6, brief: '按红→黄→蓝走两轮，每次至少3个；点错重退本轮，点红可重来', params: { order: ['red', 'yellow', 'blue'], minBurst: 3, laps: 2, time: 58 } },
     { rule: 'clearScreen',  name: '清屏',     theme: 7, brief: '这关只爆挨着的同色，不补泡，清完屏幕', params: { time: 38 } },
     { rule: 'triColor',     name: '三色盛宴', theme: 8, brief: '红、黄、蓝分别凑满12个', params: { colors: [{ color: 'red', count: 12 }, { color: 'yellow', count: 12 }, { color: 'blue', count: 12 }], time: 48 } },
     { rule: 'precise',      name: '精准5击',  theme: 9, brief: '只有5次机会，薄荷绿要凑满18个', params: { taps: 5, color: 'green', count: 18, time: 50 } },
     { rule: 'keepChain',    name: '连击不间断', theme: 0, brief: '撑满40秒，每8秒内必须再连爆至少3个', params: { window: 8, duration: 40, minChain: 3 } },
     { rule: 'avoidOrder',   name: '终极混搭', theme: 1, brief: '按红→黄→蓝走两轮，每次至少3个，紫色炸弹不能碰', params: { order: ['red', 'yellow', 'blue'], minBurst: 3, laps: 2, bomb: 'purple', time: 55 } },
     { rule: 'bigBubble',    name: '只戳大泡', theme: 2, brief: '只戳够大的珊瑚红，小的点了也不算', params: { color: 'red', count: 10, minR: 32, time: 55 } },
-    { rule: 'mustChain',    name: '不许落单', theme: 3, brief: '每次至少连爆3个，点到落单就失败', params: { times: 6, minChain: 3, time: 50 } },
+    { rule: 'mustChain',    name: '连爆冲锋', theme: 3, brief: '同色连爆8次，每次至少5个；落单不计次、不失败', params: { times: 8, minChain: 5, time: 45 } },
     { rule: 'switchTarget', name: '换色收集', theme: 4, brief: '先凑珊瑚红，再换天空蓝，最后薄荷绿；当前颜色会多一些', params: { colors: [{ color: 'red', count: 6 }, { color: 'blue', count: 6 }, { color: 'green', count: 6 }], time: 58 } },
     { rule: 'bombBig',      name: '避雷大连爆', theme: 5, brief: '制造3次大连爆，一次至少8个，紫色炸弹不能碰', params: { times: 3, minSize: 8, bomb: 'purple', time: 52 } }
   ],
@@ -233,6 +271,7 @@ module.exports = {
   rare: {
     interval: 6500,
     chance: 0.72,
+    giftRatio: 0.4,   // 特殊泡泡中礼物泡泡占比，调低让贴纸更稀有、更有挑战
     slowMs: 1600,
     slowFactor: 0.38
   },
@@ -246,14 +285,13 @@ module.exports = {
 
   /**
    * 难度曲线：startLoop 把整体难度往前推 6 轮（96 关），玩法与顺序不变。
-   * 每轮：目标数 +countStep、时限 -timeStep（不低于 timeFloor），其余约束见 logic.scaleParams。
-   * 各玩法的基础目标/时限已在 stages 中按实测耗时调紧；想微调整体难度可改 startLoop
-   * （0=不前移，6=当前曲线，越大越难）或 timeFloor（时限下限，越小越紧）。
+   * maxLoop 封顶缩放轮数：闯关线在第 36 关后难度趋平（轮次继续涨但缩放不再加码），
+   * 保证后期不会难到玩不下去——终点收束在 60 关。
    */
-  stageScale: { startLoop: 6, countStep: 1, timeStep: 3, timeFloor: 20 },
+  stageScale: { startLoop: 6, countStep: 1, timeStep: 3, timeFloor: 20, maxLoop: 9 },
 
   storage: {
-    record: 'bubble_record_v3',    // { cleared, skin, relaxPopped, stickers, wall, walls }；换 key 即清零重开
+    record: 'bubble_record_v3',    // { cleared, score, relaxPopped, stickers, wall, walls, ... }；字段向后兼容，不清零
     legacy: 'bubble_record_v1'     // 旧累计分存档，仅用于迁移皮肤选择
   },
 
@@ -269,7 +307,8 @@ module.exports = {
   },
 
   /**
-   * 激励视频：失败复活、贴纸墙领贴纸共用这一个广告位。
+   * 激励视频：失败复活、贴纸墙领贴纸、结算积分翻倍共用这一个广告位。
+   * 触发点全是玩家主动点击、有实际收益，不硬塞。
    * 浏览器预览打开后会模拟看完广告，方便本地检查流程。
    */
   ads: {
@@ -277,5 +316,8 @@ module.exports = {
     rewardedReviveId: 'adunit-6aecf8d416f1e03d',
     reviveBonusMs: 20000,
     stickerReward: 3
-  }
+  },
+
+  /** 微信好友排行榜（开放数据域）：上报 key 与目录 */
+  leaderboard: { key: 'score', dir: 'openDataContext' }
 };

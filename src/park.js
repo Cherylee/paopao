@@ -279,21 +279,16 @@ function heartCells() {
   return rowsToCells(HEART_ROWS);
 }
 
+/** 样例形状全部直接开放（不锁）：贴纸够了就能拼，不再按需求解锁 */
 function shapeUnlocked(park, shape) {
-  return !!(park && shape && (park.stickers || 0) >= shape.need);
+  return !!(park && shape);
 }
 
-/** 当前可照着拼的形状：贴纸不够时自动切到已解锁的形状；全锁住时指向爱心雏形 */
+/** 当前可照着拼的形状：优先玩家上次选的，否则默认第一个（样例全开放） */
 function currentShape(park) {
   var picked = park && typeof park.selectedShape === 'number' ? park.selectedShape : -1;
-  if (picked >= 0 && picked < SHAPES.length && shapeUnlocked(park, SHAPES[picked])) return SHAPES[picked];
-  for (var i = 0; i < SHAPES.length; i++) {
-    if (shapeUnlocked(park, SHAPES[i])) return SHAPES[i];
-  }
-  for (var h = 0; h < SHAPES.length; h++) {
-    if (SHAPES[h].name === '爱心') return SHAPES[h];
-  }
-  return SHAPES[SHAPES.length - 1];
+  if (picked >= 0 && picked < SHAPES.length) return SHAPES[picked];
+  return SHAPES[0];
 }
 
 function wallLayout(field, cols, rows, withSample) {

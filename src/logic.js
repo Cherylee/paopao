@@ -192,9 +192,10 @@ function makeBubble(config, field, rng, now, initial, colorId, others, speedFact
   };
 }
 
-/** 创建游戏状态：无限泡泡场，mainColor 驱动批次主色，speed 控制下落倍率 */
+/** 创建游戏状态：无限泡泡场，mainColor 驱动批次主色，speed 控制下落倍率；每局随机一款泡泡外形 */
 function createGame(config, field, rng, now, options) {
   options = options || {};
+  var skins = (config && config.bubbleSkins) || ['classic'];
   var state = {
     bubbles: [],
     field: field,
@@ -207,7 +208,8 @@ function createGame(config, field, rng, now, options) {
     queue: [],
     batchNo: 0,
     mainColorId: null,
-    batchCounts: {}
+    batchCounts: {},
+    bubbleSkin: skins[Math.floor((rng || Math.random)() * skins.length)] || 'classic'
   };
   prepareBatch(state, config, rng);
 
@@ -418,11 +420,11 @@ function chainScore(count, config) {
 
 // ============ 闯关：等级、关卡定义、规则引擎 ============
 
-/** 新建成绩记录：通关数决定等级，skin 是玩家选择的皮肤索引（解压/无尽用） */
+/** 新建成绩记录：积分决定段位，skin 保留旧档兼容字段（不再使用） */
 function createRecord() {
   return {
-    cleared: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue',
-    dailyDate: '', dailyStreak: 0
+    cleared: 0, score: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue',
+    dailyDate: '', dailyStreak: 0, feltBigCombo: false, visitedWall: false
   };
 }
 
@@ -447,11 +449,37 @@ function dailyReward(config) {
   return Math.max(1, Math.floor(Number(config && config.daily && config.daily.stickerReward) || 3));
 }
 
+/** 每日签到积分：按连续签到天数 3/5/8 递增（封顶） */
+function dailyScoreBonus(record, config) {
+  var steps = (config && config.scoreRule && config.scoreRule.dailySteps) || [3, 5, 8];
+  var streak = Math.max(1, Math.floor(Number(record && record.dailyStreak) || 1));
+  var idx = Math.min(steps.length - 1, streak - 1);
+  return Math.max(1, Math.floor(Number(steps[idx]) || steps[0]));
+}
+
+function stickerCap(config) {
+  return Math.max(1, Math.floor(Number(config && config.stickerCap) || 200));
+}
+
+/** 往记录里加贴纸，超出上限的部分自动折成积分。返回 { added, overflowScore } */
+function grantStickers(record, n, config) {
+  var cap = stickerCap(config);
+  var cur = Math.max(0, Math.floor(Number(record && record.stickers) || 0));
+  var want = Math.max(0, Math.floor(Number(n) || 0));
+  var added = Math.max(0, Math.min(want, cap - cur));
+  record.stickers = cur + added;
+  var overflow = want - added;
+  var per = Math.max(0, Math.floor(Number(config && config.stickerToScore) || 0));
+  var overflowScore = per > 0 && overflow > 0 ? overflow * per : 0;
+  if (overflowScore > 0) record.score = Math.max(0, Number(record.score) || 0) + overflowScore;
+  return { added: added, overflowScore: overflowScore };
+}
+
 function canClaimDaily(record, now) {
   return !record || record.dailyDate !== dayKey(now);
 }
 
-/** 领取今日贴纸。同一天只能领一次；昨天领过则连续天数 +1，隔天未领则重新从 1 算。 */
+/** 领取今日贴纸+积分。同一天只能领一次；昨天领过则连续天数 +1，隔天未领则重新从 1 算。 */
 function claimDaily(record, config, now) {
   if (!record || !canClaimDaily(record, now)) return 0;
   var today = dayKey(now);
@@ -459,11 +487,12 @@ function claimDaily(record, config, now) {
   record.dailyStreak = record.dailyDate === yesterday ? Math.max(1, (record.dailyStreak || 0) + 1) : 1;
   record.dailyDate = today;
   var n = dailyReward(config);
-  record.stickers = Math.max(0, Math.floor(Number(record.stickers) || 0)) + n;
+  grantStickers(record, n, config);
+  record.score = Math.max(0, Number(record.score) || 0) + dailyScoreBonus(record, config);
   return n;
 }
 
-/** 打开首页时展示：今日贴纸、未完成形状、下一关 */
+/** 打开首页时展示：今日贴纸、未完成形状、下一关、积分段位 */
 function homeStatus(record, config, now) {
   var r = record || {};
   var reward = dailyReward(config);
@@ -472,7 +501,9 @@ function homeStatus(record, config, now) {
   var stickers = Math.max(0, Math.floor(Number(r.stickers) || 0));
   var wallCount = Array.isArray(r.wall) ? r.wall.length : 0;
   var albumCount = Array.isArray(r.walls) ? r.walls.length : 0;
+  var finished = stageFinished(r.cleared, config);
   var stage = stageDef(config, r.cleared || 0);
+  var rank = rankInfo(r.score, config);
   var wallLine = wallCount > 0
     ? ('墙上还有 ' + wallCount + ' 张，形状还没拼完')
     : (albumCount > 0
@@ -490,13 +521,18 @@ function homeStatus(record, config, now) {
     albumCount: albumCount,
     level: stage.level,
     stageName: stage.name,
+    score: rank.score,
+    rank: rank,
+    finished: finished,
     dailyLine: canClaim
-      ? ('今天可领 ' + reward + ' 张贴纸')
+      ? ('今天可领 ' + reward + ' 张贴纸 +' + dailyScoreBonus(r, config) + ' 积分')
       : (streak > 1 ? ('今日已领，连续 ' + streak + ' 天') : '今日贴纸已领'),
     wallLine: wallLine,
     stickerLine: stickerLine,
-    stageLine: (r.cleared || 0) > 0 ? ('下一关 · 第 ' + stage.level + ' 关') : '从第 1 关开始',
-    playLabel: (r.cleared || 0) > 0 ? ('继续第 ' + stage.level + ' 关') : '开始闯关'
+    stageLine: finished
+      ? ('闯关已全部通关 · 共 ' + ((config.endgame && config.endgame.totalLevels) || 60) + ' 关')
+      : ((r.cleared || 0) > 0 ? ('下一关 · 第 ' + stage.level + ' 关') : '从第 1 关开始'),
+    playLabel: finished ? '进入无尽模式' : ((r.cleared || 0) > 0 ? ('继续第 ' + stage.level + ' 关') : '开始闯关')
   };
 }
 
@@ -533,6 +569,7 @@ function normalizeWallItems(list, max) {
 function normalizeRecord(raw) {
   var r = raw || {};
   var cleared = Math.max(0, Number(r.cleared) || 0);
+  var score = Math.max(0, Number(r.score) || 0);
   var relaxPopped = Math.max(0, Number(r.relaxPopped) || 0);
   var skin = null;
   if (r.skin !== null && r.skin !== undefined && isFinite(Number(r.skin))) {
@@ -553,6 +590,7 @@ function normalizeRecord(raw) {
   var dailyStreak = Math.max(0, Math.floor(Number(r.dailyStreak) || 0));
   return {
     cleared: cleared,
+    score: score,
     skin: skin,
     relaxPopped: relaxPopped,
     stickers: stickers,
@@ -560,7 +598,9 @@ function normalizeRecord(raw) {
     walls: walls,
     paintColor: paintColor,
     dailyDate: dailyDate,
-    dailyStreak: dailyStreak
+    dailyStreak: dailyStreak,
+    feltBigCombo: !!r.feltBigCombo,
+    visitedWall: !!r.visitedWall
   };
 }
 
@@ -587,7 +627,8 @@ function maybeMarkSpecial(game, config, now, bombId, rng) {
   });
   if (!candidates.length) return null;
   var bubble = candidates[Math.floor(random() * candidates.length)];
-  bubble.special = random() < 0.5 ? 'gold' : 'gift';
+  var giftRatio = rare.giftRatio === undefined ? 0.5 : rare.giftRatio;
+  bubble.special = random() < giftRatio ? 'gift' : 'gold';
   return bubble;
 }
 
@@ -612,6 +653,89 @@ function levelInfo(cleared, config) {
   return { level: level, cleared: c, title: title };
 }
 
+/** 累计积分 → 段位信息：段位名、专属文案、徽章色、到下一段位的进度(0~1) */
+function rankInfo(score, config) {
+  var ranks = (config && config.ranks) || [];
+  var s = Math.max(0, Math.floor(Number(score) || 0));
+  var idx = 0;
+  for (var i = 0; i < ranks.length; i++) {
+    if (s >= (ranks[i].min || 0)) idx = i;
+  }
+  var cur = ranks[idx] || { name: '气泡仔', min: 0, badge: '#57B7F4', line: '' };
+  var next = ranks[idx + 1] || null;
+  var progress = 0;
+  if (next) progress = Math.max(0, Math.min(1, (s - cur.min) / (next.min - cur.min)));
+  else progress = 1;
+  return {
+    index: idx,
+    name: cur.name,
+    badge: cur.badge,
+    line: cur.line || '',
+    score: s,
+    next: next ? next.name : null,
+    nextMin: next ? next.min : null,
+    toNext: next ? Math.max(0, next.min - s) : 0,
+    progress: progress
+  };
+}
+
+/** 加积分，返回是否升段位（新段位 index > 旧 index） */
+function addScore(record, n, config) {
+  var before = rankInfo(record.score, config).index;
+  record.score = Math.max(0, Number(record.score) || 0) + Math.max(0, Math.floor(Number(n) || 0));
+  var after = rankInfo(record.score, config).index;
+  return { up: after > before, from: before, to: after, rank: rankInfo(record.score, config) };
+}
+
+/** 一次 n 连爆的积分（n≥2 才计），金泡泡另算 */
+function comboScore(count, config) {
+  var per = (config && config.scoreRule && config.scoreRule.comboPerBubble);
+  if (per === undefined || per === null) per = 1;
+  var c = Math.floor(Number(count) || 0);
+  if (c < 2) return 0;
+  return Math.max(0, Math.round(c * Number(per)));
+}
+
+/** 金泡泡积分 */
+function goldScore(config) {
+  return Math.max(0, Math.floor(Number(config && config.scoreRule && config.scoreRule.gold) || 5));
+}
+
+/** 通关一关的积分 */
+function stageClearScore(config) {
+  return Math.max(0, Math.floor(Number(config && config.scoreRule && config.scoreRule.perStage) || 10));
+}
+
+/** 章节信息：60 关 = 5 章 × 12 关 */
+function chapterInfo(cleared, config) {
+  var eg = (config && config.endgame) || {};
+  var total = Math.max(1, Math.floor(Number(eg.totalLevels) || 60));
+  var size = Math.max(1, Math.floor(Number(eg.chapterSize) || 12));
+  var names = eg.chapterNames || [];
+  var level = Math.max(1, Math.round(Number(cleared) || 0) + 1);
+  var chapter = Math.min(Math.ceil(total / size), Math.ceil(Math.min(level, total) / size));
+  return {
+    chapter: chapter,
+    chapters: Math.ceil(total / size),
+    size: size,
+    total: total,
+    name: names[chapter - 1] || ('第 ' + chapter + ' 章'),
+    done: Math.max(0, Math.min(total, Math.round(Number(cleared) || 0)))
+  };
+}
+
+/** 闯关线是否已通关（到 60 关终点收束） */
+function stageFinished(cleared, config) {
+  var eg = (config && config.endgame) || {};
+  var total = Math.max(1, Math.floor(Number(eg.totalLevels) || 60));
+  return Math.round(Number(cleared) || 0) >= total;
+}
+
+/** 是否还能开闯关（未到 60 关终点） */
+function canStartStage(cleared, config) {
+  return !stageFinished(cleared, config);
+}
+
 /** 第 cleared 关（0-based，即已通关 cleared 关后要打的下一关）的关卡定义 */
 function stageDef(config, cleared) {
   var stages = config.stages || [];
@@ -625,7 +749,11 @@ function stageDef(config, cleared) {
   // 难度起点前移：玩法轮次 loop 不变，缩放时叠加 startLoop（0=原始难度曲线）
   var scale = config.stageScale || {};
   var startLoop = Math.max(0, Math.round(Number(scale.startLoop) || 0));
-  var params = scaleParams(base.params, loop + startLoop, scale);
+  // maxLoop 封顶缩放：闯关线 36 关后难度趋平，后期不难到玩不下去
+  var maxLoop = Math.round(Number(scale.maxLoop) || 0);
+  var effLoop = loop + startLoop;
+  if (maxLoop > 0) effLoop = Math.min(effLoop, maxLoop);
+  var params = scaleParams(base.params, effLoop, scale);
   var stage = { rule: base.rule, name: base.name, theme: base.theme, brief: base.brief, params: params, level: cleared + 1, loop: loop };
   stage.brief = describeStage(config, stage);
   return stage;
@@ -663,7 +791,7 @@ function describeStage(config, stage) {
     case 'bigBubble':
       return '只戳够大的' + colorName(config, p.color) + '，小的点了也不算，凑满' + p.count + '个';
     case 'mustChain':
-      return '完成' + p.times + '次连爆，每次至少' + p.minChain + '个，落单失败';
+      return '同色连爆' + p.times + '次，每次至少' + p.minChain + '个，落单不计次';
     case 'switchTarget':
       return '按' + (p.colors || []).map(function (c) { return colorShort(c.color); }).join('→') + '依次凑满，当前颜色会多一些，这关只爆挨着的同色';
     case 'bombBig':
@@ -673,17 +801,21 @@ function describeStage(config, stage) {
   }
 }
 
-/** 关卡页只展示当前这一轮的关卡，关卡号跟真实进度一致 */
+/** 关卡页只展示当前这一轮的关卡，关卡号跟真实进度一致；超过 60 关终点的不展示 */
 function roundStages(config, cleared) {
   var stages = (config && config.stages) || [];
   var n = stages.length || 12;
+  var eg = (config && config.endgame) || {};
+  var total = Math.max(n, Math.floor(Number(eg.totalLevels) || 60));
   var level = Math.max(1, Math.round(Number(cleared) || 0) + 1);
-  var loop = Math.floor((level - 1) / n);
+  var loop = Math.floor((Math.min(level, total) - 1) / n);
   var start = loop * n;
   return stages.map(function (st, i) {
+    var lv = start + i + 1;
+    if (lv > total) return null;
     var def = stageDef(config, start + i);
     return { level: def.level, name: def.name, theme: def.theme, loop: def.loop, brief: def.brief };
-  });
+  }).filter(function (st) { return !!st; });
 }
 
 /** 难度缩放：按累计轮数加码目标、收紧时限，精准击和连击窗口也会跟着变；起点由 stageScale.startLoop 决定 */
@@ -766,7 +898,7 @@ function buildRule(stage, config, now) {
         onPop: function (r) { if (r.colorId === p.color && r.count >= minPop) popped += r.count; },
         checkWin: function () { return popped >= p.count; },
         checkFail: function () { return false; },
-        hud: function () { return { target: colorName(config, p.color) + ' ×' + p.count + ' · 一次≥' + minPop, progress: popped + '/' + p.count, ratio: Math.min(1, popped / p.count) }; }
+        hud: function () { return { target: colorName(config, p.color) + ' ×' + p.count + ' · 一次≥' + minPop, progress: popped + '/' + p.count, ratio: Math.min(1, popped / p.count), chips: [{ colorId: p.color }] }; }
       };
     }
     // 2. 双色挑战：两色各达 count
@@ -782,7 +914,7 @@ function buildRule(stage, config, now) {
           var goal = targets.map(function (t) { return colorShort(t.color) + '×' + t.count; }).join(' ');
           var txt = targets.map(function (t) { return colorShort(t.color) + t.got + '/' + t.count; }).join(' ');
           var sum = targets.reduce(function (a, t) { return a + Math.min(1, t.got / t.count); }, 0);
-          return { target: goal, progress: txt, ratio: sum / targets.length };
+          return { target: goal, progress: txt, ratio: sum / targets.length, chips: targets.map(function (t) { return { colorId: t.color }; }) };
         }
       };
     }
@@ -812,7 +944,7 @@ function buildRule(stage, config, now) {
         onPop: function (r) { if (r.count >= minPop2) got += r.count; },
         checkWin: function () { return got >= p.count; },
         checkFail: function () { return false; },
-        hud: function () { return { target: '戳破 ' + p.count + ' · 一次≥' + minPop2 + ' · 避开「' + colorName(config, p.bomb) + '」', progress: got + '/' + p.count, ratio: Math.min(1, got / p.count) }; }
+        hud: function () { return { target: '戳破 ' + p.count + ' · 一次≥' + minPop2 + ' · 避开炸弹色', progress: got + '/' + p.count, ratio: Math.min(1, got / p.count), chips: [{ colorId: p.bomb, bomb: true }] }; }
       };
     }
     // 5. 大爆炸：完成 X 次一次爆≥minSize
@@ -839,13 +971,14 @@ function buildRule(stage, config, now) {
         hud: function () { return { target: '戳破 ' + p.count + ' 个', progress: done + '/' + p.count, ratio: Math.min(1, done / p.count) }; }
       };
     }
-    // 7. 顺序色：按 order 顺序各爆一次
+    // 7. 顺序色：按 order 顺序各爆一次；点错只重退到本轮起点，不再整局清零
     case 'orderColor': {
       var oi = 0;
       var needBurst = p.minBurst || 3;
       var laps = p.laps || 1;
       var total = p.order.length * laps;
       function wantColor() { return p.order[oi % p.order.length]; }
+      function lapStart() { return oi - (oi % p.order.length); }
       return {
         mainColor: p.order[0], timeLimit: timeLimit, isRelax: false,
         beforePop: null, onTap: null,
@@ -854,9 +987,9 @@ function buildRule(stage, config, now) {
           if (r.colorId === wantColor()) {
             if (r.count >= needBurst) oi++;
           } else if (r.colorId === p.order[0]) {
-            oi = r.count >= needBurst ? 1 : 0;
+            oi = lapStart() + (r.count >= needBurst ? 1 : 0);
           } else {
-            oi = 0;
+            oi = lapStart();
           }
         },
         checkWin: function () { return oi >= total; },
@@ -902,7 +1035,7 @@ function buildRule(stage, config, now) {
           var goal = t3.map(function (t) { return colorShort(t.color) + '×' + t.count; }).join(' ');
           var txt = t3.map(function (t) { return colorShort(t.color) + t.got + '/' + t.count; }).join(' ');
           var sum = t3.reduce(function (a, t) { return a + Math.min(1, t.got / t.count); }, 0);
-          return { target: goal, progress: txt, ratio: sum / t3.length };
+          return { target: goal, progress: txt, ratio: sum / t3.length, chips: t3.map(function (t) { return { colorId: t.color }; }) };
         }
       };
     }
@@ -917,7 +1050,7 @@ function buildRule(stage, config, now) {
         checkWin: function () { return hit >= p.count; },
         checkFail: function () { return taps >= p.taps && hit < p.count; },
         revive: function () { taps = Math.max(0, p.taps - 2); },
-        hud: function () { return { target: colorName(config, p.color) + '×' + p.count + ' · 仅' + p.taps + '击', progress: hit + '/' + p.count + ' (击' + taps + '/' + p.taps + ')', ratio: Math.min(1, hit / p.count) }; }
+        hud: function () { return { target: colorName(config, p.color) + '×' + p.count + ' · 仅' + p.taps + '击', progress: hit + '/' + p.count + ' (击' + taps + '/' + p.taps + ')', ratio: Math.min(1, hit / p.count), chips: [{ colorId: p.color }] }; }
       };
     }
     // 11. 连击不间断：维持 duration 秒，每 window 秒内必须再连爆一次(≥minChain)
@@ -941,13 +1074,14 @@ function buildRule(stage, config, now) {
         }
       };
     }
-    // 12. 终极混搭：按顺序爆色，同时避开炸弹
+    // 12. 终极混搭：按顺序爆色，同时避开炸弹；点错只重退到本轮起点
     case 'avoidOrder': {
       var oi2 = 0;
       var needBurst2 = p.minBurst || 3;
       var laps2 = p.laps || 1;
       var total2 = p.order.length * laps2;
       function wantColor2() { return p.order[oi2 % p.order.length]; }
+      function lapStart2() { return oi2 - (oi2 % p.order.length); }
       return {
         mainColor: p.order[0], timeLimit: timeLimit, isRelax: false,
         beforePop: function (bubble) { if (bubble.colorId === p.bomb) return 'fail'; return null; },
@@ -957,9 +1091,9 @@ function buildRule(stage, config, now) {
           if (r.colorId === wantColor2()) {
             if (r.count >= needBurst2) oi2++;
           } else if (r.colorId === p.order[0]) {
-            oi2 = r.count >= needBurst2 ? 1 : 0;
+            oi2 = lapStart2() + (r.count >= needBurst2 ? 1 : 0);
           } else {
-            oi2 = 0;
+            oi2 = lapStart2();
           }
         },
         checkWin: function () { return oi2 >= total2; },
@@ -1002,27 +1136,24 @@ function buildRule(stage, config, now) {
         checkWin: function () { return bigGot >= p.count; },
         checkFail: function () { return false; },
         hud: function () {
-          return { target: '大' + colorName(config, p.color) + ' ×' + p.count + ' · 小的不算', progress: bigGot + '/' + p.count, ratio: Math.min(1, bigGot / p.count) };
+          return { target: '大' + colorName(config, p.color) + ' ×' + p.count + ' · 小的不算', progress: bigGot + '/' + p.count, ratio: Math.min(1, bigGot / p.count), chips: [{ colorId: p.color }] };
         }
       };
     }
-    // 14. 不许落单：每次必须连爆，点到落单失败
+    // 14. 连爆冲锋：同色全屏连爆，落单不计次也不失败（放宽原「不许落单」，挫败感来源已移除）
     case 'mustChain': {
       var chainGot = 0;
-      var chainFail = false;
       return {
-        mainColor: null, timeLimit: timeLimit, isRelax: false, localPop: true,
-        hint: '挨着的同色一起爆 · 落单就失败',
+        mainColor: null, timeLimit: timeLimit, isRelax: false,
+        hint: '点一颗，屏幕上同色一起爆 · 凑够' + p.minChain + '个才计次',
         beforePop: null, onTap: null,
         onPop: function (r) {
           if (r.count >= p.minChain) chainGot++;
-          else chainFail = true;
         },
         checkWin: function () { return chainGot >= p.times; },
-        checkFail: function () { return chainFail; },
-        revive: function () { chainFail = false; },
+        checkFail: function () { return false; },
         hud: function () {
-          return { target: '连爆 ' + p.times + ' 次(每次≥' + p.minChain + ') · 落单失败', progress: chainGot + '/' + p.times, ratio: Math.min(1, chainGot / p.times) };
+          return { target: '连爆 ' + p.times + ' 次(每次≥' + p.minChain + ') · 落单不计次', progress: chainGot + '/' + p.times, ratio: Math.min(1, chainGot / p.times) };
         }
       };
     }
@@ -1066,7 +1197,7 @@ function buildRule(stage, config, now) {
         checkWin: function () { return bombBig >= p.times; },
         checkFail: function () { return false; },
         hud: function () {
-          return { target: '大连爆 ' + p.times + ' 次 · 避开「' + colorName(config, p.bomb) + '」', progress: bombBig + '/' + p.times, ratio: Math.min(1, bombBig / p.times) };
+          return { target: '大连爆 ' + p.times + ' 次 · 避开炸弹色', progress: bombBig + '/' + p.times, ratio: Math.min(1, bombBig / p.times), chips: [{ colorId: p.bomb, bomb: true }] };
         }
       };
     }
@@ -1201,6 +1332,18 @@ module.exports = {
   popColor: popColor,
   popCluster: popCluster,
   chainScore: chainScore,
+  // 积分与段位
+  rankInfo: rankInfo,
+  addScore: addScore,
+  comboScore: comboScore,
+  goldScore: goldScore,
+  stageClearScore: stageClearScore,
+  chapterInfo: chapterInfo,
+  stageFinished: stageFinished,
+  canStartStage: canStartStage,
+  dailyScoreBonus: dailyScoreBonus,
+  stickerCap: stickerCap,
+  grantStickers: grantStickers,
   // 闯关
   createRecord: createRecord,
   normalizeRecord: normalizeRecord,
