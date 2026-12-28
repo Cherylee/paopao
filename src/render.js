@@ -302,7 +302,7 @@ function hudLayout(width, safeTop, menuButton, mode) {
   // 贴纸墙不需要副标题说明行：信息条直接给数据，画板区上移、更高
   var hasSub = mode === 'relax' || mode === 'park';
   var panelY = btnY + btnH + 10 + (hasSub ? 18 : 0);
-  var panelH = mode === 'stage' ? 148 : (mode === 'wall' ? 56 : 68);
+  var panelH = mode === 'stage' ? 120 : (mode === 'wall' ? 56 : 68);
   return {
     pad: pad,
     headerY: headerY,
@@ -566,10 +566,50 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     ctx.moveTo(pad + 16, panelY + 58);
     ctx.lineTo(pad + panelW - 16, panelY + 58);
     ctx.stroke();
-    // 目标、进度、色块 chips、说明分行排布：把 chips 宽度计入换行判定，杜绝重叠
+    // 多色目标：一行色点胶囊「● 18/18」，不再重复目标文案 + 进度文案 + 说明文案
+    var goals = info.goals || [];
+    if (goals.length) {
+      var goalGap = 8;
+      var goalW = Math.min(116, (panelW - 32 - goalGap * (goals.length - 1)) / goals.length);
+      var goalY = panelY + 70, goalH = 36;
+      goals.forEach(function (g, gi) {
+        var gx = pad + 16 + gi * (goalW + goalGap);
+        ctx.fillStyle = 'rgba(255,255,255,0.62)';
+        roundRect(ctx, gx, goalY, goalW, goalH, goalH / 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+        ctx.lineWidth = 1;
+        roundRect(ctx, gx + 0.5, goalY + 0.5, goalW - 1, goalH - 1, goalH / 2);
+        ctx.stroke();
+        var cd = colorDef2(g.colorId);
+        var dotX = gx + 15, dotY = goalY + goalH / 2;
+        ctx.beginPath();
+        ctx.fillStyle = cd.solid;
+        ctx.arc(dotX, dotY, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        var gtxt = (g.got || 0) + '/' + g.count;
+        var gfit = fitText(ctx, gtxt, goalW - 32, 13, 10, '700');
+        ctx.textAlign = 'center';
+        ctx.fillStyle = (g.got || 0) >= g.count ? theme.success : theme.primaryDark;
+        ctx.font = '700 ' + gfit.size + 'px sans-serif';
+        ctx.fillText(gfit.text, dotX + 8 + (goalW - 32) / 2, dotY + 0.5);
+      });
+      ctx.restore();
+      return {
+        levelButton: { x: lbX, y: lbY, w: lbW, h: lbH },
+        skinButton: skinButton,
+        backButton: backButton,
+        playButton: playButton,
+        dailyButton: dailyButton,
+        bottom: layout.bottom
+      };
+    }
+    // 目标、进度、色块 chips 一行排布：把 chips 宽度计入换行判定，杜绝重叠
     var progressText = info.progress || '';
     var targetText = info.target || '';
-    var briefText = info.brief || '';
     var chips = info.chips || [];
     var chipStep = 20;
     var chipsW = chips.length * chipStep;
@@ -624,11 +664,6 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     ctx.font = '700 ' + progressFit.size + 'px sans-serif';
     ctx.textAlign = 'right';
     ctx.fillText(progressFit.text, pad + panelW - 16, stacked ? (panelY + 98) : (panelY + 76));
-    ctx.textAlign = 'left';
-    ctx.fillStyle = theme.textMuted;
-    var briefFit = fitText(ctx, briefText, panelW - 32, 12, 10, '400');
-    ctx.font = '400 ' + briefFit.size + 'px sans-serif';
-    ctx.fillText(briefFit.text, pad + 16, stacked ? panelY + 120 : panelY + 104);
   }
 
   ctx.restore();

@@ -639,7 +639,7 @@ function buildStageHud(now) {
   var h = stageState.rule.hud(stageState.game, now);
   return {
     mode: 'stage', level: stageState.stage.level, stageName: stageState.stage.name,
-    brief: stageState.stage.brief || '',
+    goals: h.goals || null,
     target: h.target, progress: h.progress, ratio: h.ratio, chips: h.chips || null,
     timeLeft: logic.timeLeft(stageState, now),
     dailyLabel: logic.canClaimDaily(record, now) ? '领取' : '今日',
@@ -738,90 +738,92 @@ function draw(now) {
       sys.safeTop, sys.safeBottom, sys.menuButton, now
     );
     (home.buttons || []).forEach(function (b) { buttons.push(b); });
-    render.drawSkinTip(ctx, sys.width, sys.height, theme, skinTip, now);
     // 不提前 return：让首页弹窗（新月重置提示等）也能走末尾统一的 drawModal
   }
 
-  if (mode === 'park' && park) {
-    var parkSkin = park.bubbleSkin || 'classic';
-    if (park.kind === 'burst') render.drawBurstPark(ctx, park, theme, now, colorOf, parkSkin);
-    else if (park.kind === 'pop') render.drawPopPark(ctx, park, theme, now, colorOf, parkSkin);
-    else if (park.kind === 'drag') render.drawDragPark(ctx, park, theme, now, colorOf, parkSkin);
-    else render.drawBlowPark(ctx, park, theme, now, colorOf, parkSkin);
-    render.drawFlashes(ctx, flashes, theme, now);
-    render.drawRipples(ctx, ripples, theme, now);
-    render.drawParticles(ctx, particles, theme, now);
-  } else if (mode === 'wall' && park) {
-    if (park.viewAlbum === -2) {
-      var album = render.drawAlbum(ctx, park, theme, now, colorOf);
-      (album.thumbs || []).forEach(function (thumb) {
-        buttons.push({ rect: thumb.rect, action: 'wall-album-open', index: thumb.index });
-      });
-      park.albumPageCount = album.pageCount || 1;
-    } else {
-      var wallView = park;
-      if (park.viewAlbum >= 0 && park.walls[park.viewAlbum]) {
-        var viewLayout = parkLogic.wallLayout(park.field, park.grid.cols, park.grid.rows, false);
-        wallView = {
-          kind: 'wall',
-          field: park.field,
-          board: viewLayout.board,
-          grid: viewLayout.grid,
-          max: park.max,
-          colors: park.colors,
-          placed: park.walls[park.viewAlbum].slice(),
-          viewAlbum: park.viewAlbum
-        };
-        parkLogic.snapWall(wallView);
-      }
-      var wallInfo = render.drawWall(ctx, wallView, theme, now, colorOf);
-      if (wallInfo && wallInfo.shapes) {
-        wallInfo.shapes.forEach(function (card) {
-          buttons.push({ rect: card.rect, action: 'wall-shape', index: card.index });
+  // 首页不叠任何游戏内 HUD / 泡泡 / 提示，避免倒计时、关卡标题压在段位卡片上
+  if (screen !== 'home') {
+    if (mode === 'park' && park) {
+      var parkSkin = park.bubbleSkin || 'classic';
+      if (park.kind === 'burst') render.drawBurstPark(ctx, park, theme, now, colorOf, parkSkin);
+      else if (park.kind === 'pop') render.drawPopPark(ctx, park, theme, now, colorOf, parkSkin);
+      else if (park.kind === 'drag') render.drawDragPark(ctx, park, theme, now, colorOf, parkSkin);
+      else render.drawBlowPark(ctx, park, theme, now, colorOf, parkSkin);
+      render.drawFlashes(ctx, flashes, theme, now);
+      render.drawRipples(ctx, ripples, theme, now);
+      render.drawParticles(ctx, particles, theme, now);
+    } else if (mode === 'wall' && park) {
+      if (park.viewAlbum === -2) {
+        var album = render.drawAlbum(ctx, park, theme, now, colorOf);
+        (album.thumbs || []).forEach(function (thumb) {
+          buttons.push({ rect: thumb.rect, action: 'wall-album-open', index: thumb.index });
         });
+        park.albumPageCount = album.pageCount || 1;
+      } else {
+        var wallView = park;
+        if (park.viewAlbum >= 0 && park.walls[park.viewAlbum]) {
+          var viewLayout = parkLogic.wallLayout(park.field, park.grid.cols, park.grid.rows, false);
+          wallView = {
+            kind: 'wall',
+            field: park.field,
+            board: viewLayout.board,
+            grid: viewLayout.grid,
+            max: park.max,
+            colors: park.colors,
+            placed: park.walls[park.viewAlbum].slice(),
+            viewAlbum: park.viewAlbum
+          };
+          parkLogic.snapWall(wallView);
+        }
+        var wallInfo = render.drawWall(ctx, wallView, theme, now, colorOf);
+        if (wallInfo && wallInfo.shapes) {
+          wallInfo.shapes.forEach(function (card) {
+            buttons.push({ rect: card.rect, action: 'wall-shape', index: card.index });
+          });
+        }
       }
     }
-  }
 
-  // 泡泡（闯关/无尽同款泡泡场，外形随本局随机）
-  var g = currentGame();
-  if (g && mode !== 'park' && mode !== 'wall') {
-    var bubbleSkin = g.bubbleSkin || 'classic';
-    g.bubbles.forEach(function (b) {
-      if (b.state !== logic.states.popping) render.drawBubble(ctx, b, theme, now, config.bubble.popAnimDuration, bubbleSkin);
-    });
-    g.bubbles.forEach(function (b) {
-      if (b.state === logic.states.popping) render.drawBubble(ctx, b, theme, now, config.bubble.popAnimDuration, bubbleSkin);
-    });
-    render.drawFlashes(ctx, flashes, theme, now);
-    render.drawRipples(ctx, ripples, theme, now);
-    render.drawParticles(ctx, particles, theme, now);
-    render.drawCombos(ctx, combos, theme, now);
-  }
-
-  // HUD
-  var hudInfo = mode === 'play' ? buildStageHud(now)
-    : (mode === 'relax' ? buildRelaxHud(now)
-      : (mode === 'park' ? buildParkHud(now)
-        : (mode === 'wall' ? buildWallHud() : buildEndlessHud())));
-  var hud = render.drawHud(ctx, sys.width, theme, hudInfo, sys.safeTop, sys.menuButton);
-  buttons.push({ rect: hud.levelButton, action: 'stages' });
-  if (hud.skinButton) buttons.push({ rect: hud.skinButton, action: 'stages' });
-  if (hud.backButton) buttons.push({ rect: hud.backButton, action: 'wall-done' });
-  if (hud.playButton) buttons.push({ rect: hud.playButton, action: 'go-play' });
-  if (hud.dailyButton) buttons.push({ rect: hud.dailyButton, action: 'home' });
-
-  render.drawQuote(ctx, sys.width, sys.height, theme, quote, now);
-  if (screen !== 'stages' && screen !== 'board' && !modal) {
-    var hintText = '';
-    if (mode === 'play') hintText = (stageState && stageState.rule.hint) || '看准同色 · 一戳全爆 · 限时通关';
-    else if (mode === 'relax') hintText = '放松戳，不计进度';
-    else if (mode === 'park') {
-      hintText = park && park.kind === 'burst' ? '手指按住屏幕，一直按到爆开'
-        : (park && park.kind === 'pop' ? '手指点破飘上来的泡泡'
-          : (park && park.kind === 'drag' ? '手指按住泡泡，拖进光圈' : '手指按住屏幕，松手泡泡飞走'));
+    // 泡泡（闯关/无尽同款泡泡场，外形随本局随机）
+    var g = currentGame();
+    if (g && mode !== 'park' && mode !== 'wall') {
+      var bubbleSkin = g.bubbleSkin || 'classic';
+      g.bubbles.forEach(function (b) {
+        if (b.state !== logic.states.popping) render.drawBubble(ctx, b, theme, now, config.bubble.popAnimDuration, bubbleSkin);
+      });
+      g.bubbles.forEach(function (b) {
+        if (b.state === logic.states.popping) render.drawBubble(ctx, b, theme, now, config.bubble.popAnimDuration, bubbleSkin);
+      });
+      render.drawFlashes(ctx, flashes, theme, now);
+      render.drawRipples(ctx, ripples, theme, now);
+      render.drawParticles(ctx, particles, theme, now);
+      render.drawCombos(ctx, combos, theme, now);
     }
-    if (hintText) render.drawHint(ctx, sys.width, sys.height, theme, sys.safeBottom, hintText);
+
+    // HUD
+    var hudInfo = mode === 'play' ? buildStageHud(now)
+      : (mode === 'relax' ? buildRelaxHud(now)
+        : (mode === 'park' ? buildParkHud(now)
+          : (mode === 'wall' ? buildWallHud() : buildEndlessHud())));
+    var hud = render.drawHud(ctx, sys.width, theme, hudInfo, sys.safeTop, sys.menuButton);
+    buttons.push({ rect: hud.levelButton, action: 'stages' });
+    if (hud.skinButton) buttons.push({ rect: hud.skinButton, action: 'stages' });
+    if (hud.backButton) buttons.push({ rect: hud.backButton, action: 'wall-done' });
+    if (hud.playButton) buttons.push({ rect: hud.playButton, action: 'go-play' });
+    if (hud.dailyButton) buttons.push({ rect: hud.dailyButton, action: 'home' });
+
+    render.drawQuote(ctx, sys.width, sys.height, theme, quote, now);
+    if (screen !== 'stages' && screen !== 'board' && !modal) {
+      var hintText = '';
+      if (mode === 'play') hintText = (stageState && (stageState.rule.hint || stageState.stage.brief)) || '看准同色 · 一戳全爆 · 限时通关';
+      else if (mode === 'relax') hintText = '放松戳，不计进度';
+      else if (mode === 'park') {
+        hintText = park && park.kind === 'burst' ? '手指按住屏幕，一直按到爆开'
+          : (park && park.kind === 'pop' ? '手指点破飘上来的泡泡'
+            : (park && park.kind === 'drag' ? '手指按住泡泡，拖进光圈' : '手指按住屏幕，松手泡泡飞走'));
+      }
+      if (hintText) render.drawHint(ctx, sys.width, sys.height, theme, sys.safeBottom, hintText);
+    }
   }
 
   if (screen === 'stages') {

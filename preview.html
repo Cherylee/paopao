@@ -372,8 +372,8 @@ module.exports = {
    * 云数据库集合权限建议设为「仅创建者可读写」（系统自动写 _openid）。
    */
   cloud: {
-    enabled: false,
-    env: '',
+    enabled: true,
+    env: 'renewed-spoonbill',
     collection: 'player_records',
     saveIntervalMs: 1800
   }
@@ -1581,7 +1581,8 @@ function buildRule(stage, config, now) {
           var goal = targets.map(function (t) { return colorShort(t.color) + '×' + t.count; }).join(' ');
           var txt = targets.map(function (t) { return colorShort(t.color) + t.got + '/' + t.count; }).join(' ');
           var sum = targets.reduce(function (a, t) { return a + Math.min(1, t.got / t.count); }, 0);
-          return { target: goal, progress: txt, ratio: sum / targets.length, chips: targets.map(function (t) { return { colorId: t.color }; }) };
+          var goals = targets.map(function (t) { return { colorId: t.color, got: t.got, count: t.count }; });
+          return { target: goal, progress: txt, ratio: sum / targets.length, goals: goals, chips: targets.map(function (t) { return { colorId: t.color }; }) };
         }
       };
     }
@@ -1702,7 +1703,8 @@ function buildRule(stage, config, now) {
           var goal = t3.map(function (t) { return colorShort(t.color) + '×' + t.count; }).join(' ');
           var txt = t3.map(function (t) { return colorShort(t.color) + t.got + '/' + t.count; }).join(' ');
           var sum = t3.reduce(function (a, t) { return a + Math.min(1, t.got / t.count); }, 0);
-          return { target: goal, progress: txt, ratio: sum / t3.length, chips: t3.map(function (t) { return { colorId: t.color }; }) };
+          var goals3 = t3.map(function (t) { return { colorId: t.color, got: t.got, count: t.count }; });
+          return { target: goal, progress: txt, ratio: sum / t3.length, goals: goals3, chips: t3.map(function (t) { return { colorId: t.color }; }) };
         }
       };
     }
@@ -1846,7 +1848,8 @@ function buildRule(stage, config, now) {
         hud: function () {
           var cur = steps[Math.min(step, steps.length - 1)];
           var txt = steps.map(function (t, i) { return (i < step ? '✓' : '') + colorShort(t.color) + t.got + '/' + t.count; }).join(' ');
-          return { target: '先凑' + colorName(config, cur.color) + ' ×' + cur.count, progress: txt, ratio: steps.reduce(function (a, t) { return a + Math.min(1, t.got / t.count); }, 0) / steps.length };
+          var goals = steps.map(function (t, i) { return { colorId: t.color, got: t.got, count: t.count, done: i < step }; });
+          return { target: '先凑' + colorName(config, cur.color) + ' ×' + cur.count, progress: txt, ratio: steps.reduce(function (a, t) { return a + Math.min(1, t.got / t.count); }, 0) / steps.length, goals: goals };
         }
       };
       return api;
@@ -3613,7 +3616,7 @@ function hudLayout(width, safeTop, menuButton, mode) {
   // 贴纸墙不需要副标题说明行：信息条直接给数据，画板区上移、更高
   var hasSub = mode === 'relax' || mode === 'park';
   var panelY = btnY + btnH + 10 + (hasSub ? 18 : 0);
-  var panelH = mode === 'stage' ? 148 : (mode === 'wall' ? 56 : 68);
+  var panelH = mode === 'stage' ? 120 : (mode === 'wall' ? 56 : 68);
   return {
     pad: pad,
     headerY: headerY,
@@ -3877,10 +3880,50 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     ctx.moveTo(pad + 16, panelY + 58);
     ctx.lineTo(pad + panelW - 16, panelY + 58);
     ctx.stroke();
-    // 目标、进度、色块 chips、说明分行排布：把 chips 宽度计入换行判定，杜绝重叠
+    // 多色目标：一行色点胶囊「● 18/18」，不再重复目标文案 + 进度文案 + 说明文案
+    var goals = info.goals || [];
+    if (goals.length) {
+      var goalGap = 8;
+      var goalW = Math.min(116, (panelW - 32 - goalGap * (goals.length - 1)) / goals.length);
+      var goalY = panelY + 70, goalH = 36;
+      goals.forEach(function (g, gi) {
+        var gx = pad + 16 + gi * (goalW + goalGap);
+        ctx.fillStyle = 'rgba(255,255,255,0.62)';
+        roundRect(ctx, gx, goalY, goalW, goalH, goalH / 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+        ctx.lineWidth = 1;
+        roundRect(ctx, gx + 0.5, goalY + 0.5, goalW - 1, goalH - 1, goalH / 2);
+        ctx.stroke();
+        var cd = colorDef2(g.colorId);
+        var dotX = gx + 15, dotY = goalY + goalH / 2;
+        ctx.beginPath();
+        ctx.fillStyle = cd.solid;
+        ctx.arc(dotX, dotY, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        var gtxt = (g.got || 0) + '/' + g.count;
+        var gfit = fitText(ctx, gtxt, goalW - 32, 13, 10, '700');
+        ctx.textAlign = 'center';
+        ctx.fillStyle = (g.got || 0) >= g.count ? theme.success : theme.primaryDark;
+        ctx.font = '700 ' + gfit.size + 'px sans-serif';
+        ctx.fillText(gfit.text, dotX + 8 + (goalW - 32) / 2, dotY + 0.5);
+      });
+      ctx.restore();
+      return {
+        levelButton: { x: lbX, y: lbY, w: lbW, h: lbH },
+        skinButton: skinButton,
+        backButton: backButton,
+        playButton: playButton,
+        dailyButton: dailyButton,
+        bottom: layout.bottom
+      };
+    }
+    // 目标、进度、色块 chips 一行排布：把 chips 宽度计入换行判定，杜绝重叠
     var progressText = info.progress || '';
     var targetText = info.target || '';
-    var briefText = info.brief || '';
     var chips = info.chips || [];
     var chipStep = 20;
     var chipsW = chips.length * chipStep;
@@ -3935,11 +3978,6 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     ctx.font = '700 ' + progressFit.size + 'px sans-serif';
     ctx.textAlign = 'right';
     ctx.fillText(progressFit.text, pad + panelW - 16, stacked ? (panelY + 98) : (panelY + 76));
-    ctx.textAlign = 'left';
-    ctx.fillStyle = theme.textMuted;
-    var briefFit = fitText(ctx, briefText, panelW - 32, 12, 10, '400');
-    ctx.font = '400 ' + briefFit.size + 'px sans-serif';
-    ctx.fillText(briefFit.text, pad + 16, stacked ? panelY + 120 : panelY + 104);
   }
 
   ctx.restore();
@@ -6101,7 +6139,7 @@ function buildStageHud(now) {
   var h = stageState.rule.hud(stageState.game, now);
   return {
     mode: 'stage', level: stageState.stage.level, stageName: stageState.stage.name,
-    brief: stageState.stage.brief || '',
+    goals: h.goals || null,
     target: h.target, progress: h.progress, ratio: h.ratio, chips: h.chips || null,
     timeLeft: logic.timeLeft(stageState, now),
     dailyLabel: logic.canClaimDaily(record, now) ? '领取' : '今日',
@@ -6200,90 +6238,92 @@ function draw(now) {
       sys.safeTop, sys.safeBottom, sys.menuButton, now
     );
     (home.buttons || []).forEach(function (b) { buttons.push(b); });
-    render.drawSkinTip(ctx, sys.width, sys.height, theme, skinTip, now);
     // 不提前 return：让首页弹窗（新月重置提示等）也能走末尾统一的 drawModal
   }
 
-  if (mode === 'park' && park) {
-    var parkSkin = park.bubbleSkin || 'classic';
-    if (park.kind === 'burst') render.drawBurstPark(ctx, park, theme, now, colorOf, parkSkin);
-    else if (park.kind === 'pop') render.drawPopPark(ctx, park, theme, now, colorOf, parkSkin);
-    else if (park.kind === 'drag') render.drawDragPark(ctx, park, theme, now, colorOf, parkSkin);
-    else render.drawBlowPark(ctx, park, theme, now, colorOf, parkSkin);
-    render.drawFlashes(ctx, flashes, theme, now);
-    render.drawRipples(ctx, ripples, theme, now);
-    render.drawParticles(ctx, particles, theme, now);
-  } else if (mode === 'wall' && park) {
-    if (park.viewAlbum === -2) {
-      var album = render.drawAlbum(ctx, park, theme, now, colorOf);
-      (album.thumbs || []).forEach(function (thumb) {
-        buttons.push({ rect: thumb.rect, action: 'wall-album-open', index: thumb.index });
-      });
-      park.albumPageCount = album.pageCount || 1;
-    } else {
-      var wallView = park;
-      if (park.viewAlbum >= 0 && park.walls[park.viewAlbum]) {
-        var viewLayout = parkLogic.wallLayout(park.field, park.grid.cols, park.grid.rows, false);
-        wallView = {
-          kind: 'wall',
-          field: park.field,
-          board: viewLayout.board,
-          grid: viewLayout.grid,
-          max: park.max,
-          colors: park.colors,
-          placed: park.walls[park.viewAlbum].slice(),
-          viewAlbum: park.viewAlbum
-        };
-        parkLogic.snapWall(wallView);
-      }
-      var wallInfo = render.drawWall(ctx, wallView, theme, now, colorOf);
-      if (wallInfo && wallInfo.shapes) {
-        wallInfo.shapes.forEach(function (card) {
-          buttons.push({ rect: card.rect, action: 'wall-shape', index: card.index });
+  // 首页不叠任何游戏内 HUD / 泡泡 / 提示，避免倒计时、关卡标题压在段位卡片上
+  if (screen !== 'home') {
+    if (mode === 'park' && park) {
+      var parkSkin = park.bubbleSkin || 'classic';
+      if (park.kind === 'burst') render.drawBurstPark(ctx, park, theme, now, colorOf, parkSkin);
+      else if (park.kind === 'pop') render.drawPopPark(ctx, park, theme, now, colorOf, parkSkin);
+      else if (park.kind === 'drag') render.drawDragPark(ctx, park, theme, now, colorOf, parkSkin);
+      else render.drawBlowPark(ctx, park, theme, now, colorOf, parkSkin);
+      render.drawFlashes(ctx, flashes, theme, now);
+      render.drawRipples(ctx, ripples, theme, now);
+      render.drawParticles(ctx, particles, theme, now);
+    } else if (mode === 'wall' && park) {
+      if (park.viewAlbum === -2) {
+        var album = render.drawAlbum(ctx, park, theme, now, colorOf);
+        (album.thumbs || []).forEach(function (thumb) {
+          buttons.push({ rect: thumb.rect, action: 'wall-album-open', index: thumb.index });
         });
+        park.albumPageCount = album.pageCount || 1;
+      } else {
+        var wallView = park;
+        if (park.viewAlbum >= 0 && park.walls[park.viewAlbum]) {
+          var viewLayout = parkLogic.wallLayout(park.field, park.grid.cols, park.grid.rows, false);
+          wallView = {
+            kind: 'wall',
+            field: park.field,
+            board: viewLayout.board,
+            grid: viewLayout.grid,
+            max: park.max,
+            colors: park.colors,
+            placed: park.walls[park.viewAlbum].slice(),
+            viewAlbum: park.viewAlbum
+          };
+          parkLogic.snapWall(wallView);
+        }
+        var wallInfo = render.drawWall(ctx, wallView, theme, now, colorOf);
+        if (wallInfo && wallInfo.shapes) {
+          wallInfo.shapes.forEach(function (card) {
+            buttons.push({ rect: card.rect, action: 'wall-shape', index: card.index });
+          });
+        }
       }
     }
-  }
 
-  // 泡泡（闯关/无尽同款泡泡场，外形随本局随机）
-  var g = currentGame();
-  if (g && mode !== 'park' && mode !== 'wall') {
-    var bubbleSkin = g.bubbleSkin || 'classic';
-    g.bubbles.forEach(function (b) {
-      if (b.state !== logic.states.popping) render.drawBubble(ctx, b, theme, now, config.bubble.popAnimDuration, bubbleSkin);
-    });
-    g.bubbles.forEach(function (b) {
-      if (b.state === logic.states.popping) render.drawBubble(ctx, b, theme, now, config.bubble.popAnimDuration, bubbleSkin);
-    });
-    render.drawFlashes(ctx, flashes, theme, now);
-    render.drawRipples(ctx, ripples, theme, now);
-    render.drawParticles(ctx, particles, theme, now);
-    render.drawCombos(ctx, combos, theme, now);
-  }
-
-  // HUD
-  var hudInfo = mode === 'play' ? buildStageHud(now)
-    : (mode === 'relax' ? buildRelaxHud(now)
-      : (mode === 'park' ? buildParkHud(now)
-        : (mode === 'wall' ? buildWallHud() : buildEndlessHud())));
-  var hud = render.drawHud(ctx, sys.width, theme, hudInfo, sys.safeTop, sys.menuButton);
-  buttons.push({ rect: hud.levelButton, action: 'stages' });
-  if (hud.skinButton) buttons.push({ rect: hud.skinButton, action: 'stages' });
-  if (hud.backButton) buttons.push({ rect: hud.backButton, action: 'wall-done' });
-  if (hud.playButton) buttons.push({ rect: hud.playButton, action: 'go-play' });
-  if (hud.dailyButton) buttons.push({ rect: hud.dailyButton, action: 'home' });
-
-  render.drawQuote(ctx, sys.width, sys.height, theme, quote, now);
-  if (screen !== 'stages' && screen !== 'board' && !modal) {
-    var hintText = '';
-    if (mode === 'play') hintText = (stageState && stageState.rule.hint) || '看准同色 · 一戳全爆 · 限时通关';
-    else if (mode === 'relax') hintText = '放松戳，不计进度';
-    else if (mode === 'park') {
-      hintText = park && park.kind === 'burst' ? '手指按住屏幕，一直按到爆开'
-        : (park && park.kind === 'pop' ? '手指点破飘上来的泡泡'
-          : (park && park.kind === 'drag' ? '手指按住泡泡，拖进光圈' : '手指按住屏幕，松手泡泡飞走'));
+    // 泡泡（闯关/无尽同款泡泡场，外形随本局随机）
+    var g = currentGame();
+    if (g && mode !== 'park' && mode !== 'wall') {
+      var bubbleSkin = g.bubbleSkin || 'classic';
+      g.bubbles.forEach(function (b) {
+        if (b.state !== logic.states.popping) render.drawBubble(ctx, b, theme, now, config.bubble.popAnimDuration, bubbleSkin);
+      });
+      g.bubbles.forEach(function (b) {
+        if (b.state === logic.states.popping) render.drawBubble(ctx, b, theme, now, config.bubble.popAnimDuration, bubbleSkin);
+      });
+      render.drawFlashes(ctx, flashes, theme, now);
+      render.drawRipples(ctx, ripples, theme, now);
+      render.drawParticles(ctx, particles, theme, now);
+      render.drawCombos(ctx, combos, theme, now);
     }
-    if (hintText) render.drawHint(ctx, sys.width, sys.height, theme, sys.safeBottom, hintText);
+
+    // HUD
+    var hudInfo = mode === 'play' ? buildStageHud(now)
+      : (mode === 'relax' ? buildRelaxHud(now)
+        : (mode === 'park' ? buildParkHud(now)
+          : (mode === 'wall' ? buildWallHud() : buildEndlessHud())));
+    var hud = render.drawHud(ctx, sys.width, theme, hudInfo, sys.safeTop, sys.menuButton);
+    buttons.push({ rect: hud.levelButton, action: 'stages' });
+    if (hud.skinButton) buttons.push({ rect: hud.skinButton, action: 'stages' });
+    if (hud.backButton) buttons.push({ rect: hud.backButton, action: 'wall-done' });
+    if (hud.playButton) buttons.push({ rect: hud.playButton, action: 'go-play' });
+    if (hud.dailyButton) buttons.push({ rect: hud.dailyButton, action: 'home' });
+
+    render.drawQuote(ctx, sys.width, sys.height, theme, quote, now);
+    if (screen !== 'stages' && screen !== 'board' && !modal) {
+      var hintText = '';
+      if (mode === 'play') hintText = (stageState && (stageState.rule.hint || stageState.stage.brief)) || '看准同色 · 一戳全爆 · 限时通关';
+      else if (mode === 'relax') hintText = '放松戳，不计进度';
+      else if (mode === 'park') {
+        hintText = park && park.kind === 'burst' ? '手指按住屏幕，一直按到爆开'
+          : (park && park.kind === 'pop' ? '手指点破飘上来的泡泡'
+            : (park && park.kind === 'drag' ? '手指按住泡泡，拖进光圈' : '手指按住屏幕，松手泡泡飞走'));
+      }
+      if (hintText) render.drawHint(ctx, sys.width, sys.height, theme, sys.safeBottom, hintText);
+    }
   }
 
   if (screen === 'stages') {

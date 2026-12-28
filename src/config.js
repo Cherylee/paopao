@@ -340,8 +340,8 @@ module.exports = {
    * 云数据库集合权限建议设为「仅创建者可读写」（系统自动写 _openid）。
    */
   cloud: {
-    enabled: false,
-    env: '',
+    enabled: true,
+    env: 'renewed-spoonbill',
     collection: 'player_records',
     saveIntervalMs: 1800
   }

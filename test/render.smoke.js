@@ -314,4 +314,27 @@ assert.ok(Math.abs(progItem.y - lastDot.y) >= 16 || progLeft >= lastDot.x + 10,
   '规则色块与进度文案分行或留出间距，互不重叠');
 ok('HUD 色块与进度文案不重叠');
 
+// 多色目标只画一行「色点 + 已凑/需凑」，不重复目标文案/进度文案/说明文案
+var goalTexts = [];
+var goalDots = 0;
+var goalCtx = new Proxy({
+  measureText: function (s) { return { width: String(s).length * 10 }; },
+  fillText: function (t) { goalTexts.push(String(t)); },
+  arc: function (x, y, r) { if (r === 6) goalDots++; }
+}, {
+  get: function (obj, prop) { if (prop in obj) return obj[prop]; return function () {}; },
+  set: function (obj, prop, value) { obj[prop] = value; return true; }
+});
+render.drawHud(goalCtx, 390, theme, {
+  mode: 'stage', level: 9, stageName: '三色盛宴',
+  target: '红×18 黄×18 蓝×18', progress: '红18/18 黄0/18 蓝0/18',
+  brief: '红、黄、蓝分别凑满18个',
+  goals: [{ colorId: 'red', got: 18, count: 18 }, { colorId: 'yellow', got: 0, count: 18 }, { colorId: 'blue', got: 0, count: 18 }],
+  timeLeft: 23, ratio: 0.33
+}, 20);
+assert.strictEqual(goalDots, 3, '每个目标色一个色点');
+assert.ok(goalTexts.indexOf('18/18') >= 0 && goalTexts.indexOf('0/18') >= 0, '显示各色进度');
+assert.ok(!goalTexts.some(function (t) { return t.indexOf('红×18') >= 0 || t.indexOf('分别凑满') >= 0; }), '不再重复目标与说明文案');
+ok('多色目标 HUD 单行展示，无重复解释');
+
 console.log('\n渲染冒烟测试全部通过（' + pass + ' 项）');

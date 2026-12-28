@@ -999,7 +999,8 @@ function buildRule(stage, config, now) {
           var goal = targets.map(function (t) { return colorShort(t.color) + '×' + t.count; }).join(' ');
           var txt = targets.map(function (t) { return colorShort(t.color) + t.got + '/' + t.count; }).join(' ');
           var sum = targets.reduce(function (a, t) { return a + Math.min(1, t.got / t.count); }, 0);
-          return { target: goal, progress: txt, ratio: sum / targets.length, chips: targets.map(function (t) { return { colorId: t.color }; }) };
+          var goals = targets.map(function (t) { return { colorId: t.color, got: t.got, count: t.count }; });
+          return { target: goal, progress: txt, ratio: sum / targets.length, goals: goals, chips: targets.map(function (t) { return { colorId: t.color }; }) };
         }
       };
     }
@@ -1120,7 +1121,8 @@ function buildRule(stage, config, now) {
           var goal = t3.map(function (t) { return colorShort(t.color) + '×' + t.count; }).join(' ');
           var txt = t3.map(function (t) { return colorShort(t.color) + t.got + '/' + t.count; }).join(' ');
           var sum = t3.reduce(function (a, t) { return a + Math.min(1, t.got / t.count); }, 0);
-          return { target: goal, progress: txt, ratio: sum / t3.length, chips: t3.map(function (t) { return { colorId: t.color }; }) };
+          var goals3 = t3.map(function (t) { return { colorId: t.color, got: t.got, count: t.count }; });
+          return { target: goal, progress: txt, ratio: sum / t3.length, goals: goals3, chips: t3.map(function (t) { return { colorId: t.color }; }) };
         }
       };
     }
@@ -1264,7 +1266,8 @@ function buildRule(stage, config, now) {
         hud: function () {
           var cur = steps[Math.min(step, steps.length - 1)];
           var txt = steps.map(function (t, i) { return (i < step ? '✓' : '') + colorShort(t.color) + t.got + '/' + t.count; }).join(' ');
-          return { target: '先凑' + colorName(config, cur.color) + ' ×' + cur.count, progress: txt, ratio: steps.reduce(function (a, t) { return a + Math.min(1, t.got / t.count); }, 0) / steps.length };
+          var goals = steps.map(function (t, i) { return { colorId: t.color, got: t.got, count: t.count, done: i < step }; });
+          return { target: '先凑' + colorName(config, cur.color) + ' ×' + cur.count, progress: txt, ratio: steps.reduce(function (a, t) { return a + Math.min(1, t.got / t.count); }, 0) / steps.length, goals: goals };
         }
       };
       return api;

@@ -80,6 +80,7 @@ assert.strictEqual(game.getScreen(), 'home', '启动在首页');
 assert.ok(game.getButtons().some(function (b) { return b.action === 'home-claim'; }), '首页可领今日贴纸');
 assert.ok(game.getButtons().some(function (b) { return b.action === 'home-play'; }), '首页可开始闯关');
 assert.ok(game.getButtons().some(function (b) { return b.action === 'home-wall'; }), '首页可去拼形状');
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'stages' || b.action === 'home'; }), '首页不叠游戏内 HUD 按钮');
 assert.ok(game.getSharePayload().title.indexOf('你能过几关') >= 0, '未通关时分享文案带钩子');
 assert.strictEqual(canvas.width, 390 * 3, '画布按 dpr 放大');
 tapButton('home-claim');
