@@ -14,9 +14,22 @@ var modules = [
   'src/logic.js',
   'src/park.js',
   'src/platform.js',
+  'src/cloud.js',
   'src/render.js',
   'game.js'
 ];
+
+// 防止新增模块忘记加入打包清单，导致预览页加载时 module not found 空白页
+var moduleSet = {};
+modules.forEach(function (name) { moduleSet[name] = true; });
+modules.forEach(function (name) {
+  var code = fs.readFileSync(path.join(root, name), 'utf8');
+  var re = /require\(\s*['"]\.\/([^'"]+)['"]\s*\)/g, m;
+  while ((m = re.exec(code))) {
+    var dep = m[1].indexOf('src/') === 0 ? m[1] : 'src/' + m[1];
+    if (!moduleSet[dep]) throw new Error(name + ' 依赖 ' + dep + '，但未加入打包清单');
+  }
+});
 
 function wrap(name, code) {
   return (
