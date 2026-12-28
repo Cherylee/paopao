@@ -1194,7 +1194,7 @@ function onTap(x, y) {
   if (result.count > 1) {
     combos.push({ x: bubble.x, y: bubble.y, combo: result.count, born: now, duration: 900 });
     platform.playCombo(result.count);
-    // 积分：一次 n 连爆 + n 分，闯关/无尽/解压都算
+    // 积分：连爆按阶梯给分（2-3连+1 / 4-6连+2 / 7-9连+3 / 10连+5），闯关/无尽/解压都算
     var gain = logic.comboScore(result.count, config);
     if (gain > 0) logic.addScore(record, gain, config);
     if (mode === 'endless') endlessGain += gain;

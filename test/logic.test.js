@@ -353,6 +353,7 @@ test('seasonCheck：只有上月通关 60 关才次月重置，积分/段位/贴
   // 老存档首次检查只标记月份，不误清进度
   var r = logic.createRecord();
   r.cleared = 23; r.score = 880; r.stickers = 7; r.dailyStreak = 4;
+  var rankBefore = logic.rankInfo(r.score, config).name;
   assert.strictEqual(logic.seasonCheck(r, config, may).reset, false);
   assert.strictEqual(r.seasonMonth, '2026-05');
   assert.strictEqual(r.cleared, 23);
@@ -373,7 +374,7 @@ test('seasonCheck：只有上月通关 60 关才次月重置，积分/段位/贴
   assert.strictEqual(r.score, 880 + (config.season.bonusScore || 50), '积分不清零，另给纪念奖励');
   assert.strictEqual(r.stickers, 7, '贴纸保留');
   assert.strictEqual(r.dailyStreak, 4, '签到天数保留');
-  assert.strictEqual(logic.rankInfo(r.score, config).name, '黄金泡', '段位不重置');
+  assert.strictEqual(logic.rankInfo(r.score, config).name, rankBefore, '段位不重置');
 
   // 同月再次检查不再重置
   assert.strictEqual(logic.seasonCheck(r, config, jul).reset, false);
@@ -390,10 +391,10 @@ test('rankInfo：8 段位按积分递进，带升级进度', function () {
   var r0 = logic.rankInfo(0, config);
   assert.strictEqual(r0.name, '青铜泡');
   assert.strictEqual(r0.index, 0);
-  assert.strictEqual(r0.toNext, 300);
-  var r1 = logic.rankInfo(300, config);
+  assert.strictEqual(r0.toNext, config.ranks[1].min);
+  var r1 = logic.rankInfo(config.ranks[1].min, config);
   assert.strictEqual(r1.name, '白银泡');
-  var r7 = logic.rankInfo(10000, config);
+  var r7 = logic.rankInfo(config.ranks[7].min, config);
   assert.strictEqual(r7.name, '传奇泡泡王');
   assert.strictEqual(r7.next, null);
   assert.strictEqual(r7.progress, 1);
@@ -403,12 +404,12 @@ test('rankInfo：8 段位按积分递进，带升级进度', function () {
 
 test('addScore：加积分并返回是否升段位', function () {
   var rec = logic.createRecord();
-  var up = logic.addScore(rec, 300, config);
-  assert.ok(up.up, '300 分升到白银泡');
+  var up = logic.addScore(rec, config.ranks[1].min, config);
+  assert.ok(up.up, '达到白银泡门槛即升段');
   assert.strictEqual(up.rank.name, '白银泡');
   var no = logic.addScore(rec, 5, config);
   assert.ok(!no.up, '小积分不升段');
-  assert.strictEqual(rec.score, 305);
+  assert.strictEqual(rec.score, config.ranks[1].min + 5);
 });
 
 test('shouldOfferDouble：积分翻倍入口随机出现且不频繁', function () {
@@ -425,10 +426,12 @@ test('shouldOfferDouble：积分翻倍入口随机出现且不频繁', function 
 
 test('comboScore/goldScore/stageClearScore：积分规则', function () {
   assert.strictEqual(logic.comboScore(1, config), 0, '落单不计分');
-  assert.strictEqual(logic.comboScore(4, config), 4, 'n 连爆 = n 分');
-  assert.strictEqual(logic.comboScore(12, config), 12);
+  assert.strictEqual(logic.comboScore(3, config), 1, '2-3 连 +1');
+  assert.strictEqual(logic.comboScore(4, config), 2, '4-6 连 +2');
+  assert.strictEqual(logic.comboScore(8, config), 3, '7-9 连 +3');
+  assert.strictEqual(logic.comboScore(12, config), 5, '10 连以上 +5');
   assert.strictEqual(logic.goldScore(config), 5);
-  assert.strictEqual(logic.stageClearScore(config), 10);
+  assert.strictEqual(logic.stageClearScore(config), 15);
 });
 
 test('grantStickers：贴纸上限自动折积分', function () {

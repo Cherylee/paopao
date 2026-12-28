@@ -773,12 +773,15 @@ function shouldOfferDouble(record, cleared, config, rng) {
 }
 
 /** 一次 n 连爆的积分（n≥2 才计），金泡泡另算 */
+/** 连爆阶梯积分：2-3连+1、4-6连+2、7-9连+3、10连以上+5；落单不计分 */
 function comboScore(count, config) {
-  var per = (config && config.scoreRule && config.scoreRule.comboPerBubble);
-  if (per === undefined || per === null) per = 1;
   var c = Math.floor(Number(count) || 0);
   if (c < 2) return 0;
-  return Math.max(0, Math.round(c * Number(per)));
+  var rule = (config && config.scoreRule) || {};
+  var tiers = rule.comboTiers;
+  if (!Array.isArray(tiers) || tiers.length < 4) tiers = [1, 2, 3, 5];
+  var idx = c >= 10 ? 3 : c >= 7 ? 2 : c >= 4 ? 1 : 0;
+  return Math.max(0, Math.floor(Number(tiers[idx]) || 0));
 }
 
 /** 金泡泡积分 */
