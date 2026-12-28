@@ -270,11 +270,16 @@ function getOpenDataContextCanvas() {
 var cloudDocId = null; // 当前用户云端存档文档 _id，加载后缓存，写入时直接 update
 
 function cloudInit(env) {
-  if (!isWx || !wx.cloud || !env || typeof wx.cloud.init !== 'function') return false;
+  if (!isWx || !wx.cloud || !env || typeof wx.cloud.init !== 'function') {
+    console.log('[cloud] init skipped', { isWx: isWx, hasCloud: !!(typeof wx !== 'undefined' && wx.cloud), env: env });
+    return false;
+  }
   try {
-    wx.cloud.init({ env: env });
+    wx.cloud.init({ env: env, traceUser: true });
+    console.log('[cloud] init ok, env=' + env);
     return true;
   } catch (e) {
+    console.warn('[cloud] init failed', e);
     return false;
   }
 }
@@ -292,11 +297,16 @@ function cloudLoad(collection, done) {
         var list = res && res.data;
         var doc = list && list.length ? list[0] : null;
         cloudDocId = doc && doc._id ? doc._id : null;
+        console.log('[cloud] load ok', doc ? ('doc=' + cloudDocId) : 'empty');
         cb(null, doc);
       },
-      fail: function (err) { cb(err || { errMsg: 'cloud load failed' }, null); }
+      fail: function (err) {
+        console.warn('[cloud] load failed', err);
+        cb(err || { errMsg: 'cloud load failed' }, null);
+      }
     });
   } catch (e) {
+    console.warn('[cloud] load threw', e);
     cb(e, null);
   }
 }
@@ -317,13 +327,18 @@ function cloudSave(collection, data, done) {
     if (cloudDocId) {
       col.doc(cloudDocId).update({
         data: clean,
-        success: function () { cb(null); },
+        success: function () { console.log('[cloud] save ok (update)', cloudDocId); cb(null); },
         fail: function (err) {
+          console.warn('[cloud] update failed, fallback add', err);
           cloudDocId = null;
           col.add({
             data: clean,
-            success: function () { cb(null); },
-            fail: function (e) { cb(e || err); }
+            success: function (res) {
+              cloudDocId = res && res._id ? res._id : null;
+              console.log('[cloud] save ok (add)', cloudDocId);
+              cb(null);
+            },
+            fail: function (e) { console.warn('[cloud] add failed', e); cb(e || err); }
           });
         }
       });
@@ -332,12 +347,14 @@ function cloudSave(collection, data, done) {
         data: clean,
         success: function (res) {
           cloudDocId = res && res._id ? res._id : null;
+          console.log('[cloud] save ok (add)', cloudDocId);
           cb(null);
         },
-        fail: function (err) { cb(err); }
+        fail: function (err) { console.warn('[cloud] add failed', err); cb(err); }
       });
     }
   } catch (e) {
+    console.warn('[cloud] save threw', e);
     cb(e);
   }
 }
