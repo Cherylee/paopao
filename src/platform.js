@@ -295,12 +295,28 @@ function cloudLoad(collection, done) {
     return;
   }
   try {
-    wx.cloud.database().collection(collection).limit(1).get({
+    var col = wx.cloud.database().collection(collection);
+    col.limit(20).get({
       success: function (res) {
-        var list = res && res.data;
-        var doc = list && list.length ? list[0] : null;
+        var list = (res && res.data) || [];
+        // 按 updatedAt 取最新一份，避免同账号重复存档导致进度回退
+        list.sort(function (a, b) {
+          return (Number(b && b.updatedAt) || 0) - (Number(a && a.updatedAt) || 0);
+        });
+        var doc = list[0] || null;
         cloudDocId = doc && doc._id ? doc._id : null;
-        console.log('[cloud] load ok', doc ? ('doc=' + cloudDocId) : 'empty');
+        // 多次编译/竞态留下的旧副本自动清理，只保留最新一条（PRIVATE 权限下仅本人记录）
+        if (doc) {
+          for (var i = 1; i < list.length; i++) {
+            var dup = list[i];
+            if (!dup || !dup._id) continue;
+            if (dup._openid && doc._openid && dup._openid !== doc._openid) continue;
+            (function (id) {
+              try { col.doc(id).remove({ fail: function () {} }); } catch (e) {}
+            })(dup._id);
+          }
+        }
+        console.log('[cloud] load ok', doc ? ('doc=' + cloudDocId + (list.length > 1 ? ', cleaned ' + (list.length - 1) + ' dup' : '')) : 'empty');
         cb(null, doc);
       },
       fail: function (err) {
