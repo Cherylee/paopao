@@ -424,7 +424,7 @@ function chainScore(count, config) {
 function createRecord() {
   return {
     cleared: 0, score: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue',
-    dailyDate: '', dailyStreak: 0, feltBigCombo: false, visitedWall: false
+    dailyDate: '', dailyStreak: 0, feltBigCombo: false, visitedWall: false, lastDoubleOffer: -1
   };
 }
 
@@ -601,7 +601,9 @@ function normalizeRecord(raw) {
     dailyDate: dailyDate,
     dailyStreak: dailyStreak,
     feltBigCombo: !!r.feltBigCombo,
-    visitedWall: !!r.visitedWall
+    visitedWall: !!r.visitedWall,
+    lastDoubleOffer: typeof r.lastDoubleOffer === 'number' && isFinite(r.lastDoubleOffer)
+      ? Math.max(0, Math.floor(r.lastDoubleOffer)) : -1
   };
 }
 
@@ -687,6 +689,23 @@ function addScore(record, n, config) {
   record.score = Math.max(0, Number(record.score) || 0) + Math.max(0, Math.floor(Number(n) || 0));
   var after = rankInfo(record.score, config).index;
   return { up: after > before, from: before, to: after, rank: rankInfo(record.score, config) };
+}
+
+/**
+ * 通关弹窗的「看广告 积分翻倍」是否出现：随机且不频繁。
+ * cleared 为本次通关后的已通关数；新手前 minLevel 关不打扰，两次出现至少间隔 minGap 关。
+ */
+function shouldOfferDouble(record, cleared, config, rng) {
+  var opts = (config && config.doubleOffer) || {};
+  var chance = opts.chance === undefined ? 0.28 : opts.chance;
+  var minGap = opts.minGap === undefined ? 4 : opts.minGap;
+  var minLevel = opts.minLevel === undefined ? 3 : opts.minLevel;
+  var random = rng || Math.random;
+  var n = Math.max(0, Math.floor(Number(cleared) || 0));
+  if (n < minLevel) return false;
+  var last = record && typeof record.lastDoubleOffer === 'number' ? record.lastDoubleOffer : -1;
+  if (last >= 0 && n - last < minGap) return false;
+  return random() < chance;
 }
 
 /** 一次 n 连爆的积分（n≥2 才计），金泡泡另算 */
@@ -1344,6 +1363,7 @@ module.exports = {
   stageFinished: stageFinished,
   canStartStage: canStartStage,
   dailyScoreBonus: dailyScoreBonus,
+  shouldOfferDouble: shouldOfferDouble,
   stickerCap: stickerCap,
   grantStickers: grantStickers,
   // 闯关

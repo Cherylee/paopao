@@ -130,6 +130,15 @@ sizes.forEach(function (sz) {
   assert.deepStrictEqual(failBtns.map(function (b) { return b.action; }), ['retry', 'revive'], '失败弹窗只有重试与复活');
   assert.strictEqual(failBtns[0].rect.y, failBtns[1].rect.y, '失败弹窗两个按钮并排');
   assert.ok(failBtns[0].rect.x + failBtns[0].rect.w <= failBtns[1].rect.x, '失败弹窗两个按钮不重叠');
+  var wonBtns = render.drawModal(ctx, w, h, theme, {
+    title: '第 6 关通关！', accent: theme.star, lines: ['积分 +10', '下一关走顺序'],
+    extra: { label: '看广告 积分翻倍', action: 'double-score' },
+    primary: { label: '下一关', action: 'next' }, secondary: null
+  }, 1000);
+  assert.deepStrictEqual(wonBtns.map(function (b) { return b.action; }), ['double-score', 'next'], '通关弹窗广告入口与下一关并排');
+  assert.strictEqual(wonBtns[0].rect.y, wonBtns[1].rect.y, '通关弹窗两个按钮同一行');
+  assert.strictEqual(wonBtns[0].rect.w, wonBtns[1].rect.w, '通关弹窗两个按钮等宽');
+  assert.ok(wonBtns[0].rect.x + wonBtns[0].rect.w <= wonBtns[1].rect.x, '通关弹窗两个按钮不重叠');
   ok('通关/失败弹窗 ' + w + 'x' + h);
 
   render.drawStages(ctx, w, h, theme, {

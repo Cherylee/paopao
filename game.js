@@ -365,7 +365,6 @@ function onStageWon() {
     nextModal = {
       title: '闯关通关！', accent: config.theme.star,
       lines: lines,
-      extra: platform.canShowRewarded(config.ads) ? { label: '看广告 积分翻倍', action: 'double-score' } : null,
       primary: { label: '进入无尽模式', action: 'endless' },
       secondary: { label: '看关卡进度', action: 'stages' }
     };
@@ -383,7 +382,6 @@ function onStageWon() {
     nextModal = {
       title: '第 ' + stage.level + ' 关通关！', accent: config.theme.star,
       lines: lines,
-      extra: platform.canShowRewarded(config.ads) ? { label: '看广告 积分翻倍', action: 'double-score' } : null,
       primary: { label: kind ? '进入乐园' : '下一关', action: kind ? 'park' : 'next' },
       secondary: null
     };
@@ -396,6 +394,10 @@ function onStageWon() {
       primary: { label: '继续', action: finale ? 'endless' : (firstEndless ? 'endless' : (logic.parkKind(newCleared) ? 'park' : 'next')) },
       secondary: null
     };
+  } else if (platform.canShowRewarded(config.ads) && logic.shouldOfferDouble(record, newCleared, config, Math.random)) {
+    // 积分翻倍入口随机出现，且不频繁（间隔由 shouldOfferDouble 控制）
+    record.lastDoubleOffer = newCleared;
+    nextModal.extra = { label: '看广告 积分翻倍', action: 'double-score' };
   }
   var skinName = '';
   if (newCleared <= (config.themes || []).length && config.themes[newCleared - 1]) {

@@ -363,6 +363,18 @@ test('addScore：加积分并返回是否升段位', function () {
   assert.strictEqual(rec.score, 305);
 });
 
+test('shouldOfferDouble：积分翻倍入口随机出现且不频繁', function () {
+  var rec = logic.createRecord();
+  var alwaysYes = function () { return 0; };
+  var alwaysNo = function () { return 0.99; };
+  assert.strictEqual(logic.shouldOfferDouble(rec, 1, config, alwaysYes), false, '新手前 3 关不弹广告');
+  assert.strictEqual(logic.shouldOfferDouble(rec, 3, config, alwaysNo), false, '随机未命中不出现');
+  assert.strictEqual(logic.shouldOfferDouble(rec, 3, config, alwaysYes), true, '随机命中才出现');
+  rec.lastDoubleOffer = 3;
+  assert.strictEqual(logic.shouldOfferDouble(rec, 5, config, alwaysYes), false, '间隔不足 4 关不重复出现');
+  assert.strictEqual(logic.shouldOfferDouble(rec, 7, config, alwaysYes), true, '间隔够了可再次出现');
+});
+
 test('comboScore/goldScore/stageClearScore：积分规则', function () {
   assert.strictEqual(logic.comboScore(1, config), 0, '落单不计分');
   assert.strictEqual(logic.comboScore(4, config), 4, 'n 连爆 = n 分');

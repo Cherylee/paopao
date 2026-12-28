@@ -103,6 +103,8 @@ clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getScreen(), 'play', '从首页再次进入闯关');
 
 // 戳一个泡泡：产生粒子涟漪音效
+// 积分翻倍入口真实规则是随机且不频繁，集成测试里临时调成必定出现来验证入口接好
+config.doubleOffer = { chance: 1, minGap: 0, minLevel: 0 };
 var cleared0 = game.getRecord().cleared; // 在戳之前取基准
 var first = findBubble();
 assert.ok(first, '有可戳泡泡');

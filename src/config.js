@@ -216,8 +216,8 @@ module.exports = {
     chapterNames: ['初识泡泡', '色彩进阶', '连爆高手', '消除大师', '泡泡传奇']
   },
 
-  /** 泡泡外形款式（非主题皮肤）：每局随机切换一款；外形恒为圆泡，款式差异只走内部纹样 */
-  bubbleSkins: ['classic', 'star', 'dots', 'ring', 'halo', 'gem'],
+  /** 泡泡款式：统一为首页那种通透高光圆泡（带柔光光晕），不再做多款外形 */
+  bubbleSkins: ['classic'],
 
   /** 泡泡贴纸收集上限：满了以后新贴纸自动折成积分（每张 +2 分） */
   stickerCap: 200,
@@ -317,6 +317,9 @@ module.exports = {
     reviveBonusMs: 20000,
     stickerReward: 3
   },
+
+  /** 通关弹窗「看广告 积分翻倍」出现规则：随机且不频繁，新手前 3 关不打扰，两次至少间隔 4 关 */
+  doubleOffer: { chance: 0.28, minGap: 4, minLevel: 3 },
 
   /**
    * 微信好友排行榜（开放数据域）：上报 key 与目录。
