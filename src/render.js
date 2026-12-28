@@ -959,17 +959,21 @@ function mixRankColor(hex, lighten, t) {
 }
 
 /**
- * 段位 Q 版形象：白白胖胖的奶萌小泡泡，头顶戴一顶银色皇冠
- * （不按段位染色，避免白银泡这类发灰发脏；段位越高两侧闪星越多）
+ * 段位 Q 版漫画形象：白色奶萌小泡泡，墨线描边 + 睫毛大眼 + 张嘴笑 + 斜线腮红，
+ * 头顶戴银色三尖皇冠（银渐变 + 圆珠 + 冰蓝宝石）。不按段位染色，避免发灰。
  */
 function drawRankMascot(ctx, cx, cy, r, rank) {
   var idx = rank && typeof rank.index === 'number' ? rank.index : 0;
+  var ink = '#3A5270';
+  var lw = Math.max(1.5, r * 0.085);
   ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
 
   // 外圈柔光，让徽章像浮在卡片上
   var glow = ctx.createRadialGradient(cx, cy, r * 0.72, cx, cy, r * 1.55);
-  glow.addColorStop(0, 'rgba(255,255,255,0.85)');
-  glow.addColorStop(0.55, 'rgba(255,255,255,0.34)');
+  glow.addColorStop(0, 'rgba(255,255,255,0.88)');
+  glow.addColorStop(0.55, 'rgba(255,255,255,0.36)');
   glow.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = glow;
   ctx.beginPath();
@@ -977,130 +981,239 @@ function drawRankMascot(ctx, cx, cy, r, rank) {
   ctx.fill();
 
   // 脚下淡蓝小影子，白泡泡在浅色卡片上也能浮起来
-  ctx.fillStyle = 'rgba(120,165,210,0.16)';
+  ctx.fillStyle = 'rgba(120,165,210,0.18)';
   ctx.beginPath();
-  ctx.ellipse(cx, cy + r * 0.92, r * 0.58, r * 0.13, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + r * 0.95, r * 0.6, r * 0.13, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // 奶白色泡泡身体（左上白、右下淡蓝，柔润不脏）
-  var body = ctx.createRadialGradient(cx - r * 0.34, cy - r * 0.38, r * 0.08, cx, cy, r);
-  body.addColorStop(0, '#FDFEFF');
-  body.addColorStop(0.52, '#F5FAFF');
-  body.addColorStop(0.84, '#E3F0FB');
-  body.addColorStop(1, '#CBE0F3');
+  // 奶白色泡泡身体（左上亮白、右下淡蓝，立体柔润）
+  var body = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.4, r * 0.06, cx + r * 0.08, cy + r * 0.22, r * 1.08);
+  body.addColorStop(0, '#FFFFFF');
+  body.addColorStop(0.46, '#F8FCFF');
+  body.addColorStop(0.78, '#DCEEFD');
+  body.addColorStop(1, '#B6D5F2');
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fillStyle = body;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(126,170,212,0.55)';
+
+  // 圆内：底部月牙阴影 + 头顶高光 + 底部反光
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.clip();
+  var shade = ctx.createRadialGradient(cx - r * 0.2, cy - r * 0.25, r * 0.5, cx, cy + r * 0.16, r * 1.18);
+  shade.addColorStop(0, 'rgba(255,255,255,0)');
+  shade.addColorStop(0.74, 'rgba(120,170,220,0.05)');
+  shade.addColorStop(1, 'rgba(84,138,198,0.34)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.96)';
+  ctx.beginPath();
+  ctx.ellipse(cx - r * 0.3, cy - r * 0.5, r * 0.3, r * 0.15, -0.55, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.64, cy - r * 0.14, r * 0.07, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+  ctx.lineWidth = r * 0.07;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.84, Math.PI * 0.3, Math.PI * 0.7);
+  ctx.stroke();
+  ctx.restore();
+
+  // 墨线描边（漫画感的关键）
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = lw;
+  ctx.stroke();
+
+  // Q 版表情：睫毛大眼（渐变虹膜 + 双高光 + 蓝反光）+ 斜线腮红 + 张嘴笑
+  var eyeY = cy + r * 0.06;
+  var eyeDx = r * 0.36;
+  var eyeRx = r * 0.19;
+  var eyeRy = r * 0.25;
+  [-1, 1].forEach(function (dir) {
+    var ex = cx + dir * eyeDx;
+    var iris = ctx.createLinearGradient(ex, eyeY - eyeRy, ex, eyeY + eyeRy);
+    iris.addColorStop(0, '#1E2E45');
+    iris.addColorStop(0.58, '#2E4668');
+    iris.addColorStop(1, '#5E8CC0');
+    ctx.beginPath();
+    ctx.ellipse(ex, eyeY, eyeRx, eyeRy, 0, 0, Math.PI * 2);
+    ctx.fillStyle = iris;
+    ctx.fill();
+    // 上眼睑墨线加粗（漫画眼）
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = Math.max(1.3, r * 0.075);
+    ctx.beginPath();
+    ctx.ellipse(ex, eyeY, eyeRx, eyeRy, 0, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.stroke();
+    // 双高光
+    ctx.fillStyle = 'rgba(255,255,255,0.97)';
+    ctx.beginPath();
+    ctx.arc(ex - eyeRx * 0.3, eyeY - eyeRy * 0.36, eyeRx * 0.46, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(ex + eyeRx * 0.38, eyeY + eyeRy * 0.36, eyeRx * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    // 虹膜下方蓝反光
+    ctx.fillStyle = 'rgba(140,206,255,0.7)';
+    ctx.beginPath();
+    ctx.ellipse(ex + eyeRx * 0.02, eyeY + eyeRy * 0.62, eyeRx * 0.42, eyeRx * 0.26, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // 外眼角翘睫毛
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = Math.max(1.1, r * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(ex + dir * eyeRx * 1.15, eyeY - eyeRy * 0.62);
+    ctx.quadraticCurveTo(ex + dir * eyeRx * 1.7, eyeY - eyeRy * 0.95, ex + dir * eyeRx * 1.95, eyeY - eyeRy * 0.66);
+    ctx.stroke();
+  });
+  // 腮红：粉椭圆 + 三道斜线
+  [-1, 1].forEach(function (dir) {
+    var bx = cx + dir * r * 0.58;
+    var by = cy + r * 0.38;
+    ctx.fillStyle = 'rgba(255,142,170,0.42)';
+    ctx.beginPath();
+    ctx.ellipse(bx, by, r * 0.19, r * 0.115, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,110,140,0.65)';
+    ctx.lineWidth = Math.max(0.9, r * 0.038);
+    for (var k = -1; k <= 1; k++) {
+      ctx.beginPath();
+      ctx.moveTo(bx + k * r * 0.1 - r * 0.035, by + r * 0.07);
+      ctx.lineTo(bx + k * r * 0.1 + r * 0.035, by - r * 0.07);
+      ctx.stroke();
+    }
+  });
+  // 张嘴笑（D 形口腔 + 粉舌头）
+  var mY = cy + r * 0.46;
+  var mW = r * 0.23;
+  function mouthPath() {
+    ctx.beginPath();
+    ctx.moveTo(cx - mW, mY);
+    ctx.quadraticCurveTo(cx, mY - r * 0.09, cx + mW, mY);
+    ctx.quadraticCurveTo(cx + mW * 0.7, mY + r * 0.28, cx, mY + r * 0.29);
+    ctx.quadraticCurveTo(cx - mW * 0.7, mY + r * 0.28, cx - mW, mY);
+    ctx.closePath();
+  }
+  mouthPath();
+  ctx.fillStyle = '#B84B60';
+  ctx.fill();
+  ctx.save();
+  mouthPath();
+  ctx.clip();
+  ctx.beginPath();
+  ctx.ellipse(cx, mY + r * 0.27, mW * 0.66, r * 0.14, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#FF90A8';
+  ctx.fill();
+  ctx.restore();
+  mouthPath();
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = Math.max(1.1, r * 0.06);
+  ctx.stroke();
+
+  // 银色皇冠（漫画版）：墨线描边 + 银渐变 + 底带 + 尖顶圆珠 + 冰蓝宝石
+  var cw = r * 0.6;
+  var cBaseY = cy - r * 0.7;
+  var topY = cy - r * 1.46;
+  var sideY = cy - r * 1.22;
+  var valleyY = cy - r * 1.0;
+  ctx.beginPath();
+  ctx.moveTo(cx - cw, cBaseY);
+  ctx.lineTo(cx - cw, sideY);
+  ctx.lineTo(cx - cw * 0.5, valleyY);
+  ctx.lineTo(cx, topY);
+  ctx.lineTo(cx + cw * 0.5, valleyY);
+  ctx.lineTo(cx + cw, sideY);
+  ctx.lineTo(cx + cw, cBaseY);
+  ctx.closePath();
+  var crown = ctx.createLinearGradient(cx - cw, topY, cx + cw, cBaseY);
+  crown.addColorStop(0, '#FFFFFF');
+  crown.addColorStop(0.35, '#E9F1F9');
+  crown.addColorStop(0.68, '#BFD0E0');
+  crown.addColorStop(1, '#8FA5BB');
+  ctx.fillStyle = crown;
+  ctx.fill();
+  ctx.strokeStyle = ink;
   ctx.lineWidth = Math.max(1.4, r * 0.075);
   ctx.stroke();
-
-  // 顶部高光
-  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  // 皇冠左侧高光
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+  ctx.lineWidth = Math.max(1, r * 0.045);
   ctx.beginPath();
-  ctx.ellipse(cx - r * 0.34, cy - r * 0.42, r * 0.27, r * 0.15, -0.5, 0, Math.PI * 2);
+  ctx.moveTo(cx - cw * 0.84, sideY + r * 0.1);
+  ctx.lineTo(cx - cw * 0.84, cBaseY - r * 0.22);
+  ctx.stroke();
+  // 底边银带
+  roundRect(ctx, cx - cw * 1.02, cBaseY - r * 0.14, cw * 2.04, r * 0.21, r * 0.09);
+  var band = ctx.createLinearGradient(cx, cBaseY - r * 0.14, cx, cBaseY + r * 0.07);
+  band.addColorStop(0, '#E8F1FA');
+  band.addColorStop(1, '#A3B7CB');
+  ctx.fillStyle = band;
+  ctx.fill();
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = Math.max(1.2, r * 0.065);
+  ctx.stroke();
+  // 三颗尖顶圆珠
+  [[cx - cw, sideY], [cx, topY], [cx + cw, sideY]].forEach(function (p, i) {
+    var br = r * (i === 1 ? 0.14 : 0.115);
+    var bg = ctx.createRadialGradient(p[0] - br * 0.35, p[1] - br * 0.4, br * 0.12, p[0], p[1], br);
+    bg.addColorStop(0, '#FFFFFF');
+    bg.addColorStop(0.62, '#E6EEF6');
+    bg.addColorStop(1, '#A9BDD0');
+    ctx.beginPath();
+    ctx.arc(p[0], p[1], br, 0, Math.PI * 2);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = Math.max(1.1, r * 0.06);
+    ctx.stroke();
+  });
+  // 中央菱形冰蓝宝石 + 白高光
+  var gemY = cBaseY - r * 0.035;
+  ctx.beginPath();
+  ctx.moveTo(cx, gemY - r * 0.16);
+  ctx.lineTo(cx + r * 0.135, gemY);
+  ctx.lineTo(cx, gemY + r * 0.16);
+  ctx.lineTo(cx - r * 0.135, gemY);
+  ctx.closePath();
+  var gem = ctx.createLinearGradient(cx, gemY - r * 0.16, cx, gemY + r * 0.16);
+  gem.addColorStop(0, '#D4F4FF');
+  gem.addColorStop(0.5, '#6CC8F5');
+  gem.addColorStop(1, '#3B9AD6');
+  ctx.fillStyle = gem;
+  ctx.fill();
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = Math.max(1, r * 0.055);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.02, gemY - r * 0.1);
+  ctx.lineTo(cx + r * 0.05, gemY - r * 0.015);
+  ctx.lineTo(cx - r * 0.02, gemY + r * 0.01);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
   ctx.fill();
 
-  // Q 版表情：两只水灵大眼（大小双高光）+ 腮红 + 微笑
-  var eyeY = cy - r * 0.01;
-  var eyeDx = r * 0.33;
-  var eyeR = r * 0.155;
-  [-1, 1].forEach(function (dir) {
-    ctx.fillStyle = '#3A4B63';
+  // 段位越高，皇冠两侧的金色四角闪光越多
+  function drawSparkle(px, py, rad, fill) {
     ctx.beginPath();
-    ctx.arc(cx + dir * eyeDx, eyeY, eyeR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.95)';
-    ctx.beginPath();
-    ctx.arc(cx + dir * eyeDx - eyeR * 0.32, eyeY - eyeR * 0.34, eyeR * 0.4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(cx + dir * eyeDx + eyeR * 0.34, eyeY + eyeR * 0.36, eyeR * 0.18, 0, Math.PI * 2);
-    ctx.fill();
-  });
-  ctx.fillStyle = 'rgba(255,138,168,0.48)';
-  [-1, 1].forEach(function (dir) {
-    ctx.beginPath();
-    ctx.ellipse(cx + dir * r * 0.55, cy + r * 0.26, r * 0.18, r * 0.105, 0, 0, Math.PI * 2);
-    ctx.fill();
-  });
-  ctx.strokeStyle = '#3A4B63';
-  ctx.lineWidth = Math.max(1.3, r * 0.075);
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.arc(cx, cy + r * 0.12, r * 0.25, Math.PI * 0.18, Math.PI * 0.82);
-  ctx.stroke();
-
-  // 银色皇冠：三尖造型 + 尖顶小圆珠 + 中央冰蓝宝石
-  function drawStar(px, py, rad, fill) {
-    ctx.beginPath();
-    for (var i = 0; i < 10; i++) {
-      var ang = -Math.PI / 2 + i * Math.PI / 5;
-      var rr = i % 2 === 0 ? rad : rad * 0.42;
-      if (i === 0) ctx.moveTo(px + Math.cos(ang) * rr, py + Math.sin(ang) * rr);
-      else ctx.lineTo(px + Math.cos(ang) * rr, py + Math.sin(ang) * rr);
-    }
+    ctx.moveTo(px, py - rad);
+    ctx.quadraticCurveTo(px + rad * 0.18, py - rad * 0.18, px + rad, py);
+    ctx.quadraticCurveTo(px + rad * 0.18, py + rad * 0.18, px, py + rad);
+    ctx.quadraticCurveTo(px - rad * 0.18, py + rad * 0.18, px - rad, py);
+    ctx.quadraticCurveTo(px - rad * 0.18, py - rad * 0.18, px, py - rad);
     ctx.closePath();
     ctx.fillStyle = fill;
     ctx.fill();
   }
-  var cw = r * 0.56;
-  var cBase = cy - r * 0.74;
-  var cTall = cy - r * 1.5;
-  var cSide = cy - r * 1.24;
-  ctx.beginPath();
-  ctx.moveTo(cx - cw, cBase);
-  ctx.lineTo(cx - cw, cSide);
-  ctx.lineTo(cx - cw * 0.42, cBase - r * 0.28);
-  ctx.lineTo(cx, cTall);
-  ctx.lineTo(cx + cw * 0.42, cBase - r * 0.28);
-  ctx.lineTo(cx + cw, cSide);
-  ctx.lineTo(cx + cw, cBase);
-  ctx.closePath();
-  var crown = ctx.createLinearGradient(cx, cTall, cx, cBase);
-  crown.addColorStop(0, '#FFFFFF');
-  crown.addColorStop(0.5, '#E3ECF5');
-  crown.addColorStop(1, '#B7C6D6');
-  ctx.fillStyle = crown;
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(120,144,170,0.8)';
-  ctx.lineWidth = Math.max(1, r * 0.06);
-  ctx.lineJoin = 'round';
-  ctx.stroke();
-  // 皇冠底边银带
-  roundRect(ctx, cx - cw * 1.02, cBase - r * 0.13, cw * 2.04, r * 0.16, r * 0.07);
-  ctx.fillStyle = 'rgba(170,188,208,0.95)';
-  ctx.fill();
-  // 三颗尖顶小圆珠
-  [[cx - cw, cSide], [cx, cTall], [cx + cw, cSide]].forEach(function (p) {
-    ctx.beginPath();
-    ctx.arc(p[0], p[1], r * 0.115, 0, Math.PI * 2);
-    ctx.fillStyle = '#F8FBFF';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(130,156,184,0.85)';
-    ctx.lineWidth = Math.max(0.9, r * 0.05);
-    ctx.stroke();
-  });
-  // 中央冰蓝宝石 + 白高光
-  ctx.beginPath();
-  ctx.arc(cx, cBase - r * 0.24, r * 0.115, 0, Math.PI * 2);
-  ctx.fillStyle = '#9AD8FA';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.92)';
-  ctx.lineWidth = Math.max(0.8, r * 0.04);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(cx - r * 0.04, cBase - r * 0.28, r * 0.035, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255,255,255,0.95)';
-  ctx.fill();
-
-  // 段位越高，皇冠两侧的闪星越多
   if (idx >= 4) {
-    drawStar(cx - r * 0.98, cy - r * 0.84, r * 0.2, '#D6E3F1');
-    drawStar(cx + r * 1.0, cy - r * 0.68, r * 0.15, '#E6EFF9');
+    drawSparkle(cx - r * 1.05, cy - r * 0.84, r * 0.21, '#FFD86B');
+    drawSparkle(cx + r * 1.08, cy - r * 0.66, r * 0.16, '#FFE9A8');
   } else if (idx >= 2) {
-    drawStar(cx + r * 0.96, cy - r * 0.64, r * 0.16, '#D6E3F1');
+    drawSparkle(cx + r * 1.04, cy - r * 0.62, r * 0.17, '#FFD86B');
   }
   ctx.restore();
 }
@@ -1128,32 +1241,32 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
   ctx.font = '500 12px sans-serif';
   ctx.fillText('今天先领贴纸，再接着拼、接着闯', width / 2, top + 52);
 
-  // 段位卡片：透明浮雕底 + 可爱泡泡漫画形象 + 段位名/积分 + 全宽进度条 + 升级文案
+  // 段位卡片：透明浮雕底 + 漫画泡泡形象 + 段位名/积分 + 进度条（从文字区起，不贴头像）+ 升级文案
   if (data.rank) {
     var rankCardY = top + 72;
     var rankCardH = 112;
     drawEmbossPanel(ctx, pad, rankCardY, cardW, rankCardH, 18);
     var rp = 14;
-    var mascotR = 25;
-    var mascotX = pad + rp + mascotR + 2;
-    var mascotY = rankCardY + 42;
+    var mascotR = 26;
+    var mascotX = pad + rp + mascotR;
+    var mascotY = rankCardY + 48;
     drawRankMascot(ctx, mascotX, mascotY, mascotR, data.rank);
-    var nameX = mascotX + mascotR + 12;
+    var nameX = mascotX + mascotR + 14;
     ctx.textAlign = 'left';
     ctx.fillStyle = theme.text;
     ctx.font = '700 18px sans-serif';
-    ctx.fillText(data.rank.name, nameX, rankCardY + 30);
+    ctx.fillText(data.rank.name, nameX, rankCardY + 32);
     ctx.textAlign = 'right';
     ctx.fillStyle = theme.textMuted;
     ctx.font = '600 11px sans-serif';
-    ctx.fillText('积分 ' + data.rank.score, pad + cardW - rp, rankCardY + 30);
+    ctx.fillText('积分 ' + data.rank.score, pad + cardW - rp, rankCardY + 32);
     var lvLine = 'Lv.' + ((data.rank.index || 0) + 1) + (data.rank.line ? ' · ' + data.rank.line : '');
     var lvFit = fitText(ctx, lvLine, cardW - (nameX - pad) - rp, 11, 8, '500');
     ctx.textAlign = 'left';
     ctx.fillStyle = theme.textMuted;
     ctx.font = '500 ' + lvFit.size + 'px sans-serif';
-    ctx.fillText(lvFit.text, nameX, rankCardY + 50);
-    var barX = pad + rp, barW = cardW - rp * 2, barY = rankCardY + 68, barH = 10;
+    ctx.fillText(lvFit.text, nameX, rankCardY + 52);
+    var barX = nameX, barW = pad + cardW - rp - nameX, barY = rankCardY + 66, barH = 9;
     ctx.fillStyle = 'rgba(255,255,255,0.62)';
     roundRect(ctx, barX, barY, barW, barH, barH / 2);
     ctx.fill();
