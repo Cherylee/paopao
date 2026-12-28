@@ -699,23 +699,58 @@ function drawHint(ctx, width, height, theme, safeBottom, text) {
 }
 
 /** 通用按钮 */
+/**
+ * 弹窗按钮：磨砂玻璃质感，圆角矩形（非胶囊），弱化边框不刺眼。
+ * primary=主题渐变实心 / ghost=透白磨砂 / soft=淡主题色磨砂（广告入口）
+ */
 function drawButton(ctx, theme, rect, label, style) {
-  ctx.save();
   var filled = style === 'primary';
-  ctx.fillStyle = filled ? theme.primary : theme.surface;
-  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, rect.h / 2);
+  var soft = style === 'soft';
+  var r = Math.min(16, rect.h * 0.36);
+  ctx.save();
+  if (filled) {
+    ctx.shadowColor = 'rgba(60,100,155,0.18)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 4;
+    var top = theme.homeButtonTop || theme.primary || '#6AA9E6';
+    var bottom = theme.homeButtonBottom || theme.primaryDark || top;
+    var g = ctx.createLinearGradient(rect.x, rect.y, rect.x, rect.y + rect.h);
+    g.addColorStop(0, top);
+    g.addColorStop(1, bottom);
+    ctx.fillStyle = g;
+  } else {
+    ctx.fillStyle = soft ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.78)';
+  }
+  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, r);
   ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+
+  ctx.strokeStyle = filled ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.95)';
+  ctx.lineWidth = 1;
+  roundRect(ctx, rect.x + 0.5, rect.y + 0.5, rect.w - 1, rect.h - 1, r);
+  ctx.stroke();
+  // 顶部内高光 + 底部浅内阴影，做出磨砂浮雕层次
+  ctx.strokeStyle = filled ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.9)';
+  ctx.beginPath();
+  ctx.moveTo(rect.x + r, rect.y + 1.5);
+  ctx.lineTo(rect.x + rect.w - r, rect.y + 1.5);
+  ctx.stroke();
   if (!filled) {
-    ctx.strokeStyle = theme.primary;
-    ctx.lineWidth = 1.5;
-    roundRect(ctx, rect.x, rect.y, rect.w, rect.h, rect.h / 2);
+    ctx.strokeStyle = 'rgba(140,158,185,0.14)';
+    ctx.beginPath();
+    ctx.moveTo(rect.x + r, rect.y + rect.h - 1.5);
+    ctx.lineTo(rect.x + rect.w - r, rect.y + rect.h - 1.5);
     ctx.stroke();
   }
-  ctx.fillStyle = filled ? '#FFFFFF' : theme.primary;
+
+  var fit = fitText(ctx, label, rect.w - 24, 14, 11, '600');
+  ctx.fillStyle = filled ? '#FFFFFF' : (soft ? theme.primaryDark : theme.text);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '600 14px sans-serif';
-  ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
+  ctx.font = '600 ' + fit.size + 'px sans-serif';
+  ctx.fillText(fit.text, rect.x + rect.w / 2, rect.y + rect.h / 2 + 0.5);
   ctx.restore();
   return rect;
 }
@@ -765,48 +800,70 @@ function drawQuote(ctx, width, height, theme, quote, now) {
 function drawModal(ctx, width, height, theme, data, now) {
   if (!data) return [];
   ctx.save();
-  ctx.fillStyle = 'rgba(45,58,74,0.55)';
+  // 轻遮罩，透出底下彩色泡泡；卡片走高透磨砂白，不再死白压屏
+  ctx.fillStyle = 'rgba(45,58,74,0.38)';
   ctx.fillRect(0, 0, width, height);
 
-  var panelW = width * 0.84;
+  var panelW = width * 0.86;
   var lines = data.lines || [];
-  var lineH = 22;
-  // 所有按钮统一：两个并排等宽，单个居中；不再给广告入口单独占一整行
-  var panelH = 150 + lines.length * lineH;
+  var lineH = 23;
+  var triple = !!(data.extra && data.primary && data.secondary);
+  var panelH = 156 + lines.length * lineH + (triple ? 44 : 0);
   var x = (width - panelW) / 2;
   var y = (height - panelH) / 2;
   var cx = width / 2;
 
-  ctx.fillStyle = theme.surface;
-  roundRect(ctx, x, y, panelW, panelH, 22);
+  ctx.shadowColor = 'rgba(45,58,74,0.16)';
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 8;
+  ctx.fillStyle = 'rgba(255,255,255,0.90)';
+  roundRect(ctx, x, y, panelW, panelH, 24);
   ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, x + 0.75, y + 0.75, panelW - 1.5, panelH - 1.5, 24);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x + 24, y + 1.5);
+  ctx.lineTo(x + panelW - 24, y + 1.5);
+  ctx.stroke();
 
+  // 标题上方一枚柔和色点代替大橙字，标题统一深色
+  ctx.beginPath();
+  ctx.fillStyle = data.accent || theme.star;
+  ctx.arc(cx, y + 28, 4, 0, Math.PI * 2);
+  ctx.fill();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = data.accent || theme.star;
-  ctx.font = '700 24px sans-serif';
-  ctx.fillText(data.title || '', cx, y + 40);
-
   ctx.fillStyle = theme.text;
-  ctx.font = '500 14px sans-serif';
+  ctx.font = '700 22px sans-serif';
+  ctx.fillText(data.title || '', cx, y + 56);
+
   lines.forEach(function (line, i) {
-    ctx.fillText(line, cx, y + 82 + i * lineH);
+    ctx.fillStyle = i === 0 ? theme.text : theme.textMuted;
+    ctx.font = (i === 0 ? '600 14px' : '500 13px') + ' sans-serif';
+    ctx.fillText(line, cx, y + 92 + i * lineH);
   });
 
   var btns = [];
-  var btnY = y + panelH - 52;
-  var side = panelW * 0.06;
-  var gap = panelW * 0.05;
+  var btnY = y + panelH - 58;
+  var side = 20;
+  var gap = 10;
   var innerW = panelW - side * 2;
   var pairW = (innerW - gap) / 2;
   var leftX = x + side;
   var rightX = leftX + pairW + gap;
-  var btnH = 42;
+  var btnH = 44;
 
-  if (data.extra && data.primary && data.secondary) {
-    // 兜底：三个按钮时广告入口占一行弱化，主/次并排
-    var eRect0 = { x: leftX, y: btnY - 48, w: innerW, h: 38 };
-    drawButton(ctx, theme, eRect0, data.extra.label, 'ghost');
+  if (triple) {
+    // 三个按钮：广告入口单独一行淡主题色磨砂，主/次并排等宽
+    var eRect0 = { x: leftX, y: btnY - 52, w: innerW, h: 40 };
+    drawButton(ctx, theme, eRect0, data.extra.label, 'soft');
     btns.push({ rect: eRect0, action: data.extra.action });
     var sRect0 = { x: leftX, y: btnY, w: pairW, h: btnH };
     drawButton(ctx, theme, sRect0, data.secondary.label, 'ghost');
@@ -815,15 +872,15 @@ function drawModal(ctx, width, height, theme, data, now) {
     drawButton(ctx, theme, pRect0, data.primary.label, 'primary');
     btns.push({ rect: pRect0, action: data.primary.action });
   } else if (data.extra && data.primary) {
-    // 通关弹窗：左「看广告 积分翻倍」弱化描边，右主按钮实心，并排等宽
+    // 通关弹窗：左广告入口淡磨砂，右主按钮渐变实心，并排等宽
     var pairE = { x: leftX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, pairE, data.extra.label, 'ghost');
+    drawButton(ctx, theme, pairE, data.extra.label, 'soft');
     btns.push({ rect: pairE, action: data.extra.action });
     var pairP = { x: rightX, y: btnY, w: pairW, h: btnH };
     drawButton(ctx, theme, pairP, data.primary.label, 'primary');
     btns.push({ rect: pairP, action: data.primary.action });
   } else if (data.extra && data.secondary) {
-    // 失败弹窗：左「重试本关」弱化描边，右「看广告复活」实心，并排等宽
+    // 失败弹窗：左「重试本关」透白磨砂，右「看广告复活」实心，并排等宽
     var pairS = { x: leftX, y: btnY, w: pairW, h: btnH };
     drawButton(ctx, theme, pairS, data.secondary.label, 'ghost');
     btns.push({ rect: pairS, action: data.secondary.action });
@@ -2117,35 +2174,53 @@ function drawRewardFx(ctx, width, height, theme, fx, now) {
   if (age < 0 || age >= fx.duration) return null;
   var t = age / fx.duration;
   ctx.save();
-  ctx.fillStyle = 'rgba(45,58,74,' + (0.28 * (1 - t * 0.35)) + ')';
+  // 通关一闪而过提示：轻遮罩 + 柔和彩泡 + 磨砂白卡片，标题/副标题留足呼吸
+  ctx.fillStyle = 'rgba(45,58,74,' + (0.22 * (1 - t * 0.35)) + ')';
   ctx.fillRect(0, 0, width, height);
   var cx = width / 2;
-  var cy = height * 0.42;
+  var cy = height * 0.40;
+  ctx.globalAlpha = 0.55 * (1 - t * 0.3);
   for (var i = 0; i < 8; i++) {
-    var ang = (Math.PI * 2 * i) / 8 + t * 0.8;
-    var dist = 18 + t * 78;
+    var ang = (Math.PI * 2 * i) / 8 + t * 0.7;
+    var dist = 24 + t * 76;
     drawBubble(ctx, {
       x: cx + Math.cos(ang) * dist,
       y: cy + Math.sin(ang) * dist,
-      r: 16 + (i % 3) * 4,
+      r: 14 + (i % 3) * 3,
       state: 'floating',
       color: fx.colors[i % fx.colors.length]
     }, theme, now, 260);
   }
-  ctx.globalAlpha = Math.min(1, t / 0.25);
-  var cardW = Math.min(width * 0.72, 240);
-  ctx.fillStyle = 'rgba(255,255,255,0.94)';
-  roundRect(ctx, cx - cardW / 2, cy + 86, cardW, 56, 16);
+  ctx.globalAlpha = Math.min(1, t / 0.22) * Math.min(1, (1 - t) / 0.22);
+  var cardW = Math.min(width * 0.76, 280);
+  var cardH = fx.sub ? 84 : 66;
+  var cardY = cy + 74;
+  ctx.shadowColor = 'rgba(45,58,74,0.14)';
+  ctx.shadowBlur = 20;
+  ctx.shadowOffsetY = 6;
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  roundRect(ctx, cx - cardW / 2, cardY, cardW, cardH, 20);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.lineWidth = 1.2;
+  roundRect(ctx, cx - cardW / 2 + 0.6, cardY + 0.6, cardW - 1.2, cardH - 1.2, 20);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.fillStyle = theme.star;
+  ctx.arc(cx, cardY + 16, 3.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = theme.text;
   ctx.font = '700 22px sans-serif';
-  ctx.fillText(fx.title || '通关！', cx, cy + 114);
+  ctx.fillText(fx.title || '通关！', cx, cardY + 40);
   if (fx.sub) {
-    ctx.fillStyle = theme.primaryDark;
-    ctx.font = '600 13px sans-serif';
-    ctx.fillText(fx.sub, cx, cy + 132);
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = '500 12px sans-serif';
+    ctx.fillText(fx.sub, cx, cardY + 64);
   }
   ctx.restore();
   return true;
