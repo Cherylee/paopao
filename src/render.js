@@ -92,21 +92,21 @@ function drawBubble(ctx, bubble, theme, now, animDuration, skin) {
   ctx.globalAlpha = alpha;
 
   // 外圈柔光光晕（比之前更大：从 1.3r 放大到 1.9r，并叠一层白色柔光）
-  var halo = ctx.createRadialGradient(cx, cy, r * 0.78, cx, cy, r * 1.9);
+  var halo = ctx.createRadialGradient(cx, cy, r * 0.82, cx, cy, r * 1.26);
   halo.addColorStop(0, color.glow);
-  halo.addColorStop(0.5, color.glow);
+  halo.addColorStop(0.55, color.glow);
   halo.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = halo;
   ctx.beginPath();
-  ctx.arc(cx, cy, r * 1.9, 0, Math.PI * 2);
+  ctx.arc(cx, cy, r * 1.26, 0, Math.PI * 2);
   ctx.fill();
-  var bloom = ctx.createRadialGradient(cx, cy, r * 0.85, cx, cy, r * 1.65);
-  bloom.addColorStop(0, 'rgba(255,255,255,0.34)');
-  bloom.addColorStop(0.55, 'rgba(255,255,255,0.12)');
+  var bloom = ctx.createRadialGradient(cx, cy, r * 0.88, cx, cy, r * 1.14);
+  bloom.addColorStop(0, 'rgba(255,255,255,0.26)');
+  bloom.addColorStop(0.55, 'rgba(255,255,255,0.08)');
   bloom.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = bloom;
   ctx.beginPath();
-  ctx.arc(cx, cy, r * 1.65, 0, Math.PI * 2);
+  ctx.arc(cx, cy, r * 1.14, 0, Math.PI * 2);
   ctx.fill();
 
   var film = ctx.createRadialGradient(cx - r * 0.12, cy - r * 0.16, r * 0.05, cx, cy, r);
@@ -566,64 +566,64 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     ctx.moveTo(pad + 16, panelY + 58);
     ctx.lineTo(pad + panelW - 16, panelY + 58);
     ctx.stroke();
-    // 目标、进度、说明各占一行，避免左右文案叠在一起。
+    // 目标、进度、色块 chips、说明分行排布：把 chips 宽度计入换行判定，杜绝重叠
     var progressText = info.progress || '';
     var targetText = info.target || '';
     var briefText = info.brief || '';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = theme.primaryDark;
+    var chips = info.chips || [];
+    var chipStep = 20;
+    var chipsW = chips.length * chipStep;
     var targetFit = fitText(ctx, targetText, panelW - 32, 16, 12, '700');
     ctx.font = '700 ' + targetFit.size + 'px sans-serif';
     var targetW = ctx.measureText ? ctx.measureText(targetFit.text).width : targetFit.text.length * 14;
-    ctx.fillStyle = theme.star;
     var progressFit = fitText(ctx, progressText, panelW - 32, 14, 11, '700');
     ctx.font = '700 ' + progressFit.size + 'px sans-serif';
     var progressW = ctx.measureText ? ctx.measureText(progressFit.text).width : progressFit.text.length * 12;
-    var stacked = targetW + progressW + 18 > panelW - 32;
+    var stacked = targetW + progressW + chipsW + 32 > panelW - 32;
+    if (stacked) {
+      progressFit = fitText(ctx, progressText, Math.max(60, panelW - 32 - chipsW - 16), 14, 10, '700');
+      ctx.font = '700 ' + progressFit.size + 'px sans-serif';
+    }
     ctx.textAlign = 'left';
     ctx.fillStyle = theme.primaryDark;
     ctx.font = '700 ' + targetFit.size + 'px sans-serif';
     ctx.fillText(targetFit.text, pad + 16, panelY + 76);
     // 规则提示可视化：目标里涉及的颜色，用真实色块圆点展示，比灰色小字直观
-    if (info.chips && info.chips.length) {
-      var chipX = pad + panelW - 16;
-      for (var ci = info.chips.length - 1; ci >= 0; ci--) {
-        var chip = info.chips[ci];
+    if (chips.length) {
+      var chipX = stacked ? (pad + 22) : (pad + panelW - 16 - progressW - 12);
+      var chipY = stacked ? (panelY + 98) : (panelY + 76);
+      for (var ci = 0; ci < chips.length; ci++) {
+        var chip = chips[ci];
         var cd = colorDef2(chip.colorId);
+        var dotX = chipX + ci * chipStep;
         ctx.beginPath();
         ctx.fillStyle = cd.solid;
-        ctx.arc(chipX - 6, panelY + 76, 6, 0, Math.PI * 2);
+        ctx.arc(dotX, chipY, 6, 0, Math.PI * 2);
         ctx.fill();
         if (chip.bomb) {
           // 炸弹色：红圈 + 白叉，一眼看出「不能碰」
           ctx.strokeStyle = theme.fail;
           ctx.lineWidth = 1.6;
           ctx.beginPath();
-          ctx.arc(chipX - 6, panelY + 76, 8.5, 0, Math.PI * 2);
+          ctx.arc(dotX, chipY, 8.5, 0, Math.PI * 2);
           ctx.stroke();
           ctx.beginPath();
-          ctx.moveTo(chipX - 9.5, panelY + 72.5);
-          ctx.lineTo(chipX - 2.5, panelY + 79.5);
-          ctx.moveTo(chipX - 2.5, panelY + 72.5);
-          ctx.lineTo(chipX - 9.5, panelY + 79.5);
+          ctx.moveTo(dotX - 3.5, chipY - 3.5);
+          ctx.lineTo(dotX + 3.5, chipY + 3.5);
+          ctx.moveTo(dotX + 3.5, chipY - 3.5);
+          ctx.lineTo(dotX - 3.5, chipY + 3.5);
           ctx.stroke();
         } else {
           ctx.strokeStyle = 'rgba(255,255,255,0.8)';
           ctx.lineWidth = 1;
           ctx.stroke();
         }
-        chipX -= 20;
       }
     }
     ctx.fillStyle = theme.star;
     ctx.font = '700 ' + progressFit.size + 'px sans-serif';
-    if (stacked) {
-      ctx.textAlign = 'left';
-      ctx.fillText(progressFit.text, pad + 16, panelY + 98);
-    } else {
-      ctx.textAlign = 'right';
-      ctx.fillText(progressFit.text, pad + panelW - 16, panelY + 76);
-    }
+    ctx.textAlign = 'right';
+    ctx.fillText(progressFit.text, pad + panelW - 16, stacked ? (panelY + 98) : (panelY + 76));
     ctx.textAlign = 'left';
     ctx.fillStyle = theme.textMuted;
     var briefFit = fitText(ctx, briefText, panelW - 32, 12, 10, '400');
@@ -963,11 +963,16 @@ function mixRankColor(hex, lighten, t) {
  * 头顶戴银色三尖皇冠（银渐变 + 圆珠 + 冰蓝宝石）。不按段位染色，避免发灰。
  */
 function drawRankMascot(ctx, cx, cy, r, rank, img) {
-  // 优先使用 PNG 形象素材（漫画 Q 版白泡泡戴银冠），未加载时回退手绘
-  if (img) {
+  // 优先使用 PNG 形象素材：8 段位各有不同颜色/款式的皇冠，按 rank.index 取用
+  var chosen = img;
+  if (Array.isArray(img)) {
+    var pick = rank && typeof rank.index === 'number' ? rank.index : 0;
+    chosen = img[pick] || img[0];
+  }
+  if (chosen) {
     var size = r * 2.5;
     ctx.save();
-    ctx.drawImage(img, cx - size / 2, cy - r * 1.42, size, size);
+    ctx.drawImage(chosen, cx - size / 2, cy - r * 1.42, size, size);
     ctx.restore();
     return;
   }
@@ -1258,7 +1263,7 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
     var mascotR = 26;
     var mascotX = pad + rp + mascotR;
     var mascotY = rankCardY + 48;
-    drawRankMascot(ctx, mascotX, mascotY, mascotR, data.rank, data.mascotImg);
+    drawRankMascot(ctx, mascotX, mascotY, mascotR, data.rank, data.mascotImgs || data.mascotImg);
     var nameX = mascotX + mascotR + 14;
     ctx.textAlign = 'left';
     ctx.fillStyle = theme.text;

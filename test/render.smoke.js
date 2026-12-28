@@ -286,4 +286,32 @@ var titleCapture = new Proxy({
 });
 ok('无尽模式标题与闯关入口不重叠');
 
+// 三色目标 + 三色进度 + 色块 chips 不重叠（HUD 布局回归）
+var hudTexts2 = [], hudDots = [];
+var hudGeo = new Proxy({
+  fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1, font: '', textAlign: '', textBaseline: '',
+  createLinearGradient: function () { return gradient; },
+  createRadialGradient: function () { return gradient; },
+  measureText: function (s) { return { width: String(s).length * 12 }; },
+  fillText: function (t, x, y) { hudTexts2.push({ text: String(t), x: x, y: y, align: this.textAlign }); },
+  arc: function (x, y, r) { if (r === 6) hudDots.push({ x: x, y: y }); }
+}, {
+  get: function (obj, prop) { if (prop in obj) return obj[prop]; return function () {}; },
+  set: function (obj, prop, value) { obj[prop] = value; return true; }
+});
+render.drawHud(hudGeo, 390, theme, {
+  mode: 'stage', level: 4, stageName: '三色同消', target: '红×18 黄×18 蓝×18',
+  progress: '红12/18 黄5/18 蓝0/18', brief: '红、黄、蓝分别凑满18个',
+  chips: [{ colorId: 'red' }, { colorId: 'yellow' }, { colorId: 'blue' }],
+  timeLeft: 23, ratio: 0.5
+}, 20);
+var progItem = hudTexts2.filter(function (o) { return o.text.indexOf('红12/18') === 0; })[0];
+assert.ok(progItem && hudDots.length === 3, '进度文案与 3 个色块都绘制');
+var lastDot = hudDots[hudDots.length - 1];
+var progLeft = progItem.align === 'right'
+  ? progItem.x - progItem.text.length * 12 : progItem.x;
+assert.ok(Math.abs(progItem.y - lastDot.y) >= 16 || progLeft >= lastDot.x + 10,
+  '规则色块与进度文案分行或留出间距，互不重叠');
+ok('HUD 色块与进度文案不重叠');
+
 console.log('\n渲染冒烟测试全部通过（' + pass + ' 项）');

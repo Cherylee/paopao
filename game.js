@@ -35,8 +35,16 @@ if (!platform.getStorage(config.storage.record)) {
   }
 }
 
-var rankMascotImg = null; // 首页段位 Q 版形象（透明 PNG，未加载时渲染层回退手绘）
+var rankMascotImg = null; // 首页段位 Q 版形象兜底单图
+var rankMascotImgs = [];  // 8 段位各自皇冠颜色/款式的形象，按 rank.index 取用
 platform.loadImage('assets/avatars/rank-mascot.png', function (img) { rankMascotImg = img; });
+for (var mi = 1; mi <= 8; mi++) {
+  (function (idx) {
+    platform.loadImage('assets/avatars/rank-mascot-' + idx + '.png', function (img) {
+      rankMascotImgs[idx - 1] = img;
+    });
+  })(mi);
+}
 
 var buttons = [];
 var quote = null;
@@ -706,6 +714,7 @@ function draw(now) {
     var homeInfo = logic.homeStatus(record, config, now);
     homeInfo.highlightWall = record.cleared === 0 && !record.visitedWall;
     homeInfo.mascotImg = rankMascotImg;
+    homeInfo.mascotImgs = rankMascotImgs;
     var home = render.drawHome(
       ctx, sys.width, sys.height, theme,
       homeInfo,
