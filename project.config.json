@@ -7,11 +7,11 @@
         "type": "file"
       },
       {
-        "value": "openDataContext",
+        "value": ".cursor",
         "type": "folder"
       },
       {
-        "value": ".cursor",
+        "value": ".workbuddy",
         "type": "folder"
       },
       {
