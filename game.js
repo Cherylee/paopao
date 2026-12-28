@@ -33,6 +33,9 @@ if (!platform.getStorage(config.storage.record)) {
   }
 }
 
+var rankMascotImg = null; // 首页段位 Q 版形象（透明 PNG，未加载时渲染层回退手绘）
+platform.loadImage('assets/avatars/rank-mascot.png', function (img) { rankMascotImg = img; });
+
 var buttons = [];
 var quote = null;
 var skinTip = null;
@@ -672,6 +675,7 @@ function draw(now) {
   if (screen === 'home') {
     var homeInfo = logic.homeStatus(record, config, now);
     homeInfo.highlightWall = record.cleared === 0 && !record.visitedWall;
+    homeInfo.mascotImg = rankMascotImg;
     var home = render.drawHome(
       ctx, sys.width, sys.height, theme,
       homeInfo,

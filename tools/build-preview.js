@@ -31,13 +31,14 @@ var bundle = modules.map(function (name) {
   return wrap(name, code);
 }).join('\n');
 
-// 把 assets/avatars 下的头像内联成 base64 映射，供浏览器预览用（单文件无外部依赖）
+// 把 assets/avatars 下的图片内联成 base64 映射，供浏览器预览用（单文件无外部依赖）
 var avatarMap = {};
 var avatarsDir = path.join(root, 'assets', 'avatars');
 if (fs.existsSync(avatarsDir)) {
-  fs.readdirSync(avatarsDir).filter(function (f) { return /\.webp$/.test(f); }).forEach(function (f) {
+  fs.readdirSync(avatarsDir).filter(function (f) { return /\.(webp|png)$/.test(f); }).forEach(function (f) {
     var buf = fs.readFileSync(path.join(avatarsDir, f));
-    avatarMap['assets/avatars/' + f] = 'data:image/webp;base64,' + buf.toString('base64');
+    var mime = /\.png$/.test(f) ? 'image/png' : 'image/webp';
+    avatarMap['assets/avatars/' + f] = 'data:' + mime + ';base64,' + buf.toString('base64');
   });
 }
 var avatarScript = 'window.__avatarData = ' + JSON.stringify(avatarMap) + ';';

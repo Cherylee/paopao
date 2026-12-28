@@ -962,7 +962,15 @@ function mixRankColor(hex, lighten, t) {
  * 段位 Q 版漫画形象：白色奶萌小泡泡，墨线描边 + 睫毛大眼 + 张嘴笑 + 斜线腮红，
  * 头顶戴银色三尖皇冠（银渐变 + 圆珠 + 冰蓝宝石）。不按段位染色，避免发灰。
  */
-function drawRankMascot(ctx, cx, cy, r, rank) {
+function drawRankMascot(ctx, cx, cy, r, rank, img) {
+  // 优先使用 PNG 形象素材（漫画 Q 版白泡泡戴银冠），未加载时回退手绘
+  if (img) {
+    var size = r * 2.5;
+    ctx.save();
+    ctx.drawImage(img, cx - size / 2, cy - r * 1.42, size, size);
+    ctx.restore();
+    return;
+  }
   var idx = rank && typeof rank.index === 'number' ? rank.index : 0;
   var ink = '#3A5270';
   var lw = Math.max(1.5, r * 0.085);
@@ -1250,7 +1258,7 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
     var mascotR = 26;
     var mascotX = pad + rp + mascotR;
     var mascotY = rankCardY + 48;
-    drawRankMascot(ctx, mascotX, mascotY, mascotR, data.rank);
+    drawRankMascot(ctx, mascotX, mascotY, mascotR, data.rank, data.mascotImg);
     var nameX = mascotX + mascotR + 14;
     ctx.textAlign = 'left';
     ctx.fillStyle = theme.text;
