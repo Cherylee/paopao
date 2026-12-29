@@ -90,7 +90,8 @@ sizes.forEach(function (sz) {
     throw new Error('贴纸墙皮肤按钮超出右边界 ' + w);
   }
   if (wallHud.playButton) throw new Error('贴纸墙不应出现闯关入口 ' + w);
-  assert.ok(wallHud.skinButton && wallHud.skinButton.x >= wallHud.levelButton.x + wallHud.levelButton.w, '贴纸墙皮肤入口紧跟关卡按钮 ' + w);
+  assert.ok(!wallHud.levelButton, '贴纸墙不显示关卡按钮 ' + w);
+  assert.ok(wallHud.skinButton && wallHud.skinButton.x <= w * 0.06 + 1, '贴纸墙皮肤入口贴左 ' + w);
   render.drawBlowPark(ctx, { bubbles: [{ x: 80, y: 200, r: 22, colorId: 'blue' }], holding: true, holdX: 100, holdY: 300, growR: 28 }, theme, 1000, function (id) { return config.colors[0]; });
   render.drawBurstPark(ctx, { cx: 160, cy: 320, minR: 28, maxR: 92, r: 70, holding: true, shake: 0.8, colorIndex: 0, popping: null }, theme, 1000, function () { return config.colors[4]; });
   render.drawPopPark(ctx, { bubbles: [{ x: 80, y: 240, r: 22, colorId: 'green' }] }, theme, 1000, function () { return config.colors[3]; });
@@ -100,28 +101,57 @@ sizes.forEach(function (sz) {
   var wallBase = { field: { x: 0, y: 180, w: w, h: 400 }, board: wl.board, palette: wl.palette, sample: wl.sample, grid: wl.grid };
   render.drawWall(ctx, Object.assign({}, wallBase, { placed: [{ x: wl.grid.x + 20, y: wl.grid.y + 20, r: 8, colorId: 'red' }], viewAlbum: -1 }), theme, 1000, colorStub);
   var guide = render.drawWall(ctx, Object.assign({}, wallBase, { placed: [], stickers: parkLogic.SHAPES[0].need, selectedShape: 0, viewAlbum: -1 }), theme, 1000, colorStub);
-  assert.strictEqual(guide.shapes.length, 11, '形状图鉴展示 11 种形状');
-  assert.strictEqual(guide.shapes.filter(function (card) { return card.unlocked; }).length, 11, '泡泡墙样例全部直接开放');
+  assert.strictEqual(guide.shapes.length, 12, '形状图鉴展示 11 种形状 + 自由拼');
+  assert.strictEqual(guide.shapes.filter(function (card) { return card.unlocked; }).length, 12, '泡泡墙样例与自由拼全部直接开放');
   assert.ok(guide.shapes.every(function (card) { return card.rect.y + card.rect.h <= wl.sample.y + wl.sample.h + 1; }), '形状卡片不超出图鉴条带');
   assert.ok(wl.board.w >= wl.sample.h, '拼图画板横向铺满，图鉴为下方横条 ' + w);
+  var arcCount = 0;
+  var liveCtx = new Proxy({
+    fillStyle: '', strokeStyle: '', lineWidth: 1, lineJoin: '', lineCap: '',
+    globalAlpha: 1, font: '', textAlign: '', textBaseline: '',
+    createLinearGradient: function () { return gradient; },
+    createRadialGradient: function () { return gradient; },
+    measureText: function (t) { return { width: String(t).length * 12 }; },
+    arc: function () { arcCount++; }
+  }, {
+    get: function (o, p) { if (p in o) return o[p]; return function () {}; },
+    set: function (o, p, v) { o[p] = v; return true; }
+  });
+  var freeIdx = parkLogic.SHAPES.length - 1;
+  var freeBase = Object.assign({}, wallBase, { selectedShape: freeIdx, placed: [], viewAlbum: -1 });
+  var freeGuide = render.drawWall(liveCtx, freeBase, theme, 1000, colorStub);
+  assert.ok(freeGuide.nameButton, '自由拼左下角预览提供命名入口');
+  var arcsEmpty = arcCount;
+  render.drawWall(liveCtx, Object.assign({}, freeBase, {
+    placed: [{ x: wl.grid.x + wl.grid.cell / 2, y: wl.grid.y + wl.grid.cell / 2, r: wl.grid.r, colorId: 'red', col: 0, row: 0 }]
+  }), theme, 1000, colorStub);
+  assert.ok(arcCount > arcsEmpty, '贴上泡泡后图鉴预览同步绘制已贴泡泡');
   var albumWalls = [];
   for (var ai = 0; ai < 10; ai++) albumWalls.push([{ col: 2, row: 2, colorId: 'red' }]);
   var albumDraw = render.drawAlbum(ctx, { field: { x: 0, y: 180, w: w, h: 280 }, grid: { cols: 10, rows: 12 }, albumPage: 1, walls: albumWalls }, theme, 1000, function () { return config.colors[1]; });
   if (!(albumDraw.pageCount >= 2)) throw new Error('收藏册分页无效 ' + w);
   if (albumDraw.thumbs.some(function (thumb) { return thumb.rect.h < 70; })) throw new Error('收藏册缩略图过小 ' + w);
+  var albumPark = { field: { x: 0, y: 180, w: w, h: 280 }, grid: { cols: 10, rows: 12 }, albumPage: 0, walls: albumWalls };
+  var manageDraw = render.drawAlbum(ctx, albumPark, theme, 1000, function () { return config.colors[1]; }, { manage: true });
+  assert.ok(manageDraw.thumbs.every(function (thumb) { return !!thumb.hideRect; }), '管理模式每幅都有隐藏按钮 ' + w);
+  var hiddenPark = Object.assign({}, albumPark, {
+    walls: albumWalls.map(function (item) { return { name: '作品', hidden: true, placed: item }; })
+  });
+  var hiddenDraw = render.drawAlbum(ctx, hiddenPark, theme, 1000, function () { return config.colors[1]; }, { hidden: true });
+  assert.ok(hiddenDraw.thumbs.every(function (thumb) { return !!thumb.restoreRect && !!thumb.deleteRect; }),
+    '隐藏列表每幅都有恢复与删除按钮 ' + w);
   render.drawRewardFx(ctx, w, h, theme, { born: 1000, duration: 1100, title: '通关！', sub: '新主题 · 森林薄荷', colors: config.colors }, 1400);
   render.drawRewardFx(ctx, w, h, theme, { born: 1000, duration: 1100, hookOnly: true, sub: '下一关双色同时凑，脑子手一起动！', colors: config.colors }, 1200);
   ok('乐园与奖励演出 ' + w + 'x' + h);
   var endlessHudBtns = render.drawHud(ctx, w, theme, endlessHud, 20);
-  assert.ok(endlessHudBtns.playButton && endlessHudBtns.playButton.w >= 56, '无尽 HUD 有闯关入口 ' + w);
+  assert.ok(!endlessHudBtns.levelButton, '无尽 HUD 不显示关卡入口 ' + w);
+  assert.ok(!endlessHudBtns.playButton, '无尽 HUD 不显示闯关入口 ' + w);
   assert.ok(endlessHudBtns.homeButton, '无尽 HUD 有返回按钮 ' + w);
-  assert.ok(endlessHudBtns.rankButton, '无尽 HUD 有无尽榜入口 ' + w);
+  assert.ok(endlessHudBtns.rankButton, '无尽 HUD 有无尽榜悬浮球 ' + w);
+  assert.ok(endlessHudBtns.rankButton.x + endlessHudBtns.rankButton.w <= w - 4, '无尽榜悬浮球贴屏幕右缘 ' + w);
+  assert.ok(endlessHudBtns.rankButton.w >= 38 && endlessHudBtns.rankButton.h >= 70, '无尽榜悬浮球为竖排胶囊 ' + w);
   assert.ok(!endlessHudBtns.backButton, '无尽 HUD 不显示贴纸墙返回 ' + w);
   assert.ok(!endlessHudBtns.skinButton, '无尽 HUD 不显示皮肤入口 ' + w);
-  assert.ok(endlessHudBtns.playButton.x > endlessHudBtns.levelButton.x + endlessHudBtns.levelButton.w, '无尽 HUD 闯关按钮紧跟关卡按钮 ' + w);
-  assert.ok(endlessHudBtns.rankButton.x > endlessHudBtns.playButton.x + endlessHudBtns.playButton.w, '无尽 HUD 无尽榜按钮紧跟闯关按钮 ' + w);
-  assert.ok(endlessHudBtns.rankButton.x + endlessHudBtns.rankButton.w <= w - 16, '无尽 HUD 按钮组不越界 ' + w);
-  assert.ok(endlessHudBtns.homeButton.y + endlessHudBtns.homeButton.h <= endlessHudBtns.levelButton.y, '无尽返回按钮在胶囊行 ' + w);
   ok('无尽 HUD ' + w + 'x' + h);
 
   render.drawHint(ctx, w, h, theme, 0);
@@ -323,13 +353,11 @@ var titleCapture = new Proxy({
   assert.ok(title && title.align === 'center', '无尽标题在吸顶栏居中 ' + sz[0]);
   assert.ok(title.x - title.text.length * 6 >= btnsT.homeButton.x + btnsT.homeButton.w + 8, '无尽标题不压返回按钮 ' + sz[0]);
   assert.ok(title.x + title.text.length * 6 <= menuT.left - 8, '无尽标题不压微信胶囊 ' + sz[0]);
-  assert.ok(btnsT.homeButton.y + btnsT.homeButton.h <= btnsT.levelButton.y, '返回按钮在吸顶栏，不与入口行重叠 ' + sz[0]);
-  assert.ok(btnsT.playButton.x >= btnsT.levelButton.x + btnsT.levelButton.w + 4, '闯关按钮紧跟关卡按钮 ' + sz[0]);
-  assert.ok(btnsT.rankButton.x >= btnsT.playButton.x + btnsT.playButton.w + 4, '无尽榜按钮紧跟闯关按钮 ' + sz[0]);
-  assert.ok(btnsT.rankButton.x + btnsT.rankButton.w <= menuT.left - 8, '按钮组避开微信胶囊 ' + sz[0]);
+  assert.ok(btnsT.rankButton.x + btnsT.rankButton.w <= sz[0], '无尽榜悬浮球贴右缘不越界 ' + sz[0]);
+  assert.ok(btnsT.rankButton.y > 120, '无尽榜悬浮球在屏幕中部，不压吸顶栏 ' + sz[0]);
   assert.ok(btnsT.homeButton.x + btnsT.homeButton.w <= menuT.left - 8, '返回按钮避开微信胶囊 ' + sz[0]);
 });
-ok('无尽模式标题、返回与三个入口不重叠');
+ok('无尽模式标题与返回不重叠，无尽榜为侧边悬浮球');
 
 // 三色目标 + 三色进度 + 色块 chips 不重叠（HUD 布局回归）
 var hudTexts2 = [], hudDots = [];
@@ -383,5 +411,92 @@ assert.strictEqual(goalDots, 3, '每个目标色一个色点');
 assert.ok(goalTexts.indexOf('18/18') >= 0 && goalTexts.indexOf('0/18') >= 0, '显示各色进度');
 assert.ok(!goalTexts.some(function (t) { return t.indexOf('红×18') >= 0 || t.indexOf('分别凑满') >= 0; }), '不再重复目标与说明文案');
 ok('多色目标 HUD 单行展示，无重复解释');
+
+// 无尽模式连爆飘字不出现「积分」，只保留连爆反馈
+var comboTexts = [];
+var comboCtx = new Proxy({
+  fillText: function (t) { comboTexts.push(String(t)); },
+  measureText: function (s) { return { width: String(s).length * 10 }; }
+}, {
+  get: function (obj, prop) { if (prop in obj) return obj[prop]; return function () {}; },
+  set: function (obj, prop, value) { obj[prop] = value; return true; }
+});
+var bigCombo = [{ x: 100, y: 200, combo: 6, born: 1000, duration: 900 }];
+render.drawCombos(comboCtx, bigCombo, theme, 1050, { noScore: true });
+assert.ok(comboTexts.indexOf('6 连爆!') >= 0, '无尽仍显示连爆大字');
+assert.ok(!comboTexts.some(function (t) { return t.indexOf('积分') >= 0; }), '无尽连爆飘字不出现积分');
+comboTexts = [];
+render.drawCombos(comboCtx, bigCombo, theme, 1050);
+assert.ok(comboTexts.some(function (t) { return t.indexOf('积分') >= 0; }), '闯关连爆飘字保留积分');
+ok('无尽模式连爆飘字不计积分');
+
+// 闯关顶栏等级是纯文字信息，不画胶囊底与描边（与可点按钮区分）
+function stageHudRects(rankLabel) {
+  var rects = 0, texts = [];
+  var c = new Proxy({
+    fillText: function (t) { texts.push(String(t)); },
+    measureText: function (s) { return { width: String(s).length * 10 }; },
+    createLinearGradient: function () { return gradient; },
+    createRadialGradient: function () { return gradient; },
+    roundRect: function () { rects++; }
+  }, {
+    get: function (obj, prop) { if (prop in obj) return obj[prop]; return function () {}; },
+    set: function (obj, prop, value) { obj[prop] = value; return true; }
+  });
+  render.drawHud(c, 390, theme, {
+    mode: 'stage', level: 3, stageName: '连爆起步',
+    target: '珊瑚红 ×8', progress: '3/8', ratio: 0.4, timeLeft: 45,
+    score: 120, rankLabel: rankLabel, dailyLabel: '泡泡圈&小目标', dailyReady: false
+  }, 20);
+  return { rects: rects, texts: texts };
+}
+var withRank = stageHudRects('精灵泡 Ⅱ');
+var noRank = stageHudRects(null);
+assert.strictEqual(withRank.rects, noRank.rects, '等级不画任何胶囊容器');
+assert.ok(withRank.texts.some(function (t) { return t.indexOf('✦ 精灵泡 Ⅱ') >= 0; }), '等级用星光纯文字展示');
+ok('闯关顶栏等级为纯文字信息，不是标签按钮');
+
+// 首页等级卡进度条为内嵌凹槽，不画圆形滑块手柄
+function homeRankArcs(progress) {
+  var arcs = 0;
+  var c = new Proxy({
+    arc: function () { arcs++; },
+    measureText: function (s) { return { width: String(s).length * 12 }; },
+    createLinearGradient: function () { return gradient; },
+    createRadialGradient: function () { return gradient; }
+  }, {
+    get: function (obj, prop) { if (prop in obj) return obj[prop]; return function () {}; },
+    set: function (obj, prop, value) { obj[prop] = value; return true; }
+  });
+  var rank = { name: '精灵泡', tier: 4, step: 0, stepLabel: 'Ⅰ', badge: '#D1698C',
+    emblem: 'ring', score: 1529, progress: progress, next: '精灵泡 Ⅱ', toNext: 191, line: '灵动的小精灵，指尖起舞' };
+  render.drawHome(c, 390, 844, theme, { playLabel: '继续第 1 关', rank: rank }, 20, 0, null);
+  return arcs;
+}
+assert.strictEqual(homeRankArcs(0.4), homeRankArcs(0), '进度条不新增圆形滑块手柄');
+ok('首页等级卡进度条为内嵌凹槽，无滑块手柄');
+
+// 首页形象入场一次性摇摆：入场中执行 rotate，播完（2.4s 后）不 rotate，不循环
+function mascotRotates(now, enterAt) {
+  var rotates = 0;
+  var c = new Proxy({
+    rotate: function () { rotates++; },
+    measureText: function (s) { return { width: String(s).length * 12 }; },
+    createLinearGradient: function () { return gradient; },
+    createRadialGradient: function () { return gradient; }
+  }, {
+    get: function (obj, prop) { if (prop in obj) return obj[prop]; return function () {}; },
+    set: function (obj, prop, value) { obj[prop] = value; return true; }
+  });
+  var rank = { name: '精灵泡', tier: 3, step: 0, stepLabel: 'Ⅰ', badge: '#D1698C', score: 1529, progress: 0.4 };
+  var img = { width: 256, height: 256 }; // 假 PNG 形象
+  render.drawRankMascot(c, 195, 100, 30, rank, img, enterAt, now);
+  return rotates;
+}
+assert.ok(mascotRotates(800, 0) > 0, '入场期间形象摇摆');
+assert.strictEqual(mascotRotates(2400, 0), 0, '摇摆 2.4s 后静止');
+assert.strictEqual(mascotRotates(5000, 0), 0, '播完不循环');
+assert.strictEqual(mascotRotates(800, null), 0, '未传入场时刻时不摇摆（兼容旧调用）');
+ok('首页形象入场一次性摇摆，播完静止不循环');
 
 console.log('\n渲染冒烟测试全部通过（' + pass + ' 项）');

@@ -45,6 +45,11 @@ global.window = {
 global.document = { getElementById: function () { return canvas; } };
 global.requestAnimationFrame = function () {};
 
+// 集成测试验证排行榜全链路：临时打开排行榜开关（线上默认按单机审核口径关闭）
+config.leaderboard.enabled = true;
+config.leaderboard.national.enabled = true;
+config.leaderboard.endless.enabled = true;
+
 var game = require(path.join(__dirname, '..', 'game.js'));
 game.step(clock, 16);
 
@@ -275,8 +280,10 @@ var heartShape = parkLogic.SHAPES.filter(function (s) { return s.name === '爱�
 game.getRecord().stickers = parkLogic.SHAPES[0].need;
 game.startWall();
 game.step(clock, 16);
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'stages'; }),
+  '泡泡墙不再显示关卡按钮');
 var shapeCards = game.getButtons().filter(function (b) { return b.action === 'wall-shape'; });
-assert.strictEqual(shapeCards.length, 11, '图鉴展示 11 种形状');
+assert.strictEqual(shapeCards.length, 12, '图鉴展示 11 种形状 + 自由拼');
 var colorBtns = game.getButtons().filter(function (b) { return b.action === 'wall-color'; });
 assert.strictEqual(colorBtns.length, config.colors.length, '六个颜色圈都在');
 var pal = game.getPark().palette;
@@ -295,7 +302,9 @@ var bottomRects = ['wall-clear', 'wall-archive', 'wall-album'].map(function (a) 
 });
 bottomRects.push(game.getButtons().filter(function (b) { return b.action === 'wall-done'; })
   .map(function (b) { return b.rect; }).sort(function (a, b) { return b.y - a.y; })[0]);
-assert.ok(bottomRects.every(function (r) { return Math.abs(r.w - bottomRects[0].w) < 1; }), '底部四个操作按钮等宽');
+assert.ok(Math.abs(bottomRects[0].w - bottomRects[3].w) < 1, '清空与返回同宽小胶囊');
+assert.ok(bottomRects[1].w > bottomRects[0].w, '收藏主操作比功能小胶囊宽');
+assert.ok(bottomRects[2].w > bottomRects[1].w * 1.8, '收藏册入口明显更宽，作为页面入口');
 var byX = bottomRects.slice().sort(function (a, b) { return a.x - b.x; });
 for (var bi = 1; bi < byX.length; bi++) {
   assert.ok(byX[bi].x >= byX[bi - 1].x + byX[bi - 1].w, '底部按钮不重叠');
@@ -314,6 +323,50 @@ tap(firstCard.rect.x + firstCard.rect.w / 2, firstCard.rect.y + firstCard.rect.h
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getPark().selectedShape, 0, '随时可以换回' + parkLogic.SHAPES[0].name);
 
+// 自由拼：贴纸按格消耗；收藏后仍保持自由图鉴选中，可继续贴下一幅
+game.getRecord().stickers = 3;
+game.getRecord().wall = [];
+game.startWall();
+game.step(clock, 16);
+var freeCard = game.getButtons().filter(function (b) {
+  return b.action === 'wall-shape' && b.index === parkLogic.SHAPES.length - 1;
+})[0];
+assert.ok(freeCard && freeCard.unlocked !== false, '自由拼直接开放');
+tap(freeCard.rect.x + freeCard.rect.w / 2, freeCard.rect.y + freeCard.rect.h / 2);
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getPark().selectedShape, parkLogic.SHAPES.length - 1, '已选中自由拼');
+var fg = game.getPark().grid;
+for (var fi = 0; fi < 3; fi++) {
+  var fx = fg.x + fi * fg.cell + fg.cell / 2, fy = fg.y + fg.cell / 2;
+  game.pointerDown(fx, fy);
+  game.pointerUp(fx, fy);
+}
+assert.strictEqual(game.getPark().placed.length, 3, '3 张贴纸贴出 3 个位置');
+assert.strictEqual(game.getRecord().stickers, 0, '自由拼正常消耗贴纸');
+clock += 20; game.step(clock, 16);
+assert.ok(game.getButtons().some(function (b) { return b.action === 'wall-ad'; }), '自由拼贴纸用完也可看广告领取');
+var fx4 = fg.x + 3 * fg.cell + fg.cell / 2, fy4 = fg.y + fg.cell / 2;
+game.pointerDown(fx4, fy4);
+game.pointerUp(fx4, fy4);
+assert.strictEqual(game.getPark().placed.length, 3, '贴纸用完不能再贴');
+tapButton('wall-archive');
+clock += 20; game.step(clock, 16);
+tapModal('wall-archive-confirm');
+clock += 20; game.step(clock, 16);
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getPark().selectedShape, parkLogic.SHAPES.length - 1, '收藏后仍保持自由图鉴选中');
+assert.strictEqual(game.getPark().stickers, 0, '收藏不返还贴纸，贴纸已用在作品里');
+assert.strictEqual(game.getRecord().stickers, 0, '存档同步贴纸归零');
+assert.strictEqual(game.getPark().viewAlbum, -2, '收藏后进入收藏册预览');
+tapButton('wall-album-back');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getPark().selectedShape, parkLogic.SHAPES.length - 1, '回到画板后仍是自由拼，补领贴纸后可继续贴下一幅');
+game.pointerDown(fx4, fy4);
+game.pointerUp(fx4, fy4);
+assert.strictEqual(game.getPark().placed.length, 0, '收藏后没有新贴纸不能再贴');
+tapButton('wall-done');
+clock += 20; game.step(clock, 16);
+
 game.getRecord().stickers = 0;
 game.startWall();
 game.step(clock, 16);
@@ -322,6 +375,38 @@ tapButton('wall-ad');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getPark().stickers, 3, '看完广告领到3张贴纸');
 assert.ok(!game.getButtons().some(function (b) { return b.action === 'wall-ad'; }), '领到贴纸后收起广告按钮');
+tapButton('wall-done');
+clock += 20; game.step(clock, 16);
+
+// 自由拼自定义名称：左下角预览命名入口 → 存档 → 收藏册同步
+game.getRecord().stickers = 2;
+game.startWall();
+game.step(clock, 16);
+var freeCard2 = game.getButtons().filter(function (b) {
+  return b.action === 'wall-shape' && b.index === parkLogic.SHAPES.length - 1;
+})[0];
+tap(freeCard2.rect.x + freeCard2.rect.w / 2, freeCard2.rect.y + freeCard2.rect.h / 2);
+clock += 20; game.step(clock, 16);
+assert.ok(game.getButtons().some(function (b) { return b.action === 'wall-name'; }), '自由拼左下角预览提供命名入口');
+window.prompt = function () { return '小星星月亮船'; };
+tapButton('wall-name');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getPark().freeName, '小星星月', '自由拼名称最多 4 字符，超长自动截断');
+assert.strictEqual(game.getRecord().freeName, '小星星月', '名称写入存档');
+var ng = game.getPark().grid;
+game.pointerDown(ng.x + ng.cell / 2, ng.y + ng.cell / 2);
+game.pointerUp(ng.x + ng.cell / 2, ng.y + ng.cell / 2);
+assert.strictEqual(game.getPark().placed.length, 1, '命名后仍可正常贴泡泡');
+tapButton('wall-archive');
+clock += 20; game.step(clock, 16);
+tapModal('wall-archive-confirm');
+clock += 20; game.step(clock, 16);
+clock += 20; game.step(clock, 16);
+assert.strictEqual(parkLogic.wallEntryName(game.getPark().walls[game.getPark().walls.length - 1]), '小星星月', '收藏作品保留自定义名称');
+delete window.prompt;
+tapButton('wall-album-exit');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getPark().viewAlbum, -1, '收藏册点返回回到泡泡图鉴画板，不是首页');
 tapButton('wall-done');
 clock += 20; game.step(clock, 16);
 
@@ -343,39 +428,13 @@ if (eb) { eb.x = 160; eb.y = 400; eb.baseX = 160; tap(160, 400); }
 clock += 20; game.step(clock, 16);
 assert.ok(game.getRecord().relaxPopped >= rp0, '解压戳破数累加');
 assert.strictEqual(game.getRecord().score || 0, score0, '无尽模式不计入积分与段位');
-// 无尽模式顶栏 A：无尽模式 → 关卡 › → 闯关 › 靠左成组
-var goPlay = game.getButtons().filter(function (b) { return b.action === 'go-play'; })[0];
-assert.ok(goPlay, '无尽模式有返回闯关的入口');
-var levelBtn = game.getButtons().filter(function (b) { return b.action === 'stages'; })[0];
-assert.ok(goPlay.rect.x > levelBtn.rect.x + levelBtn.rect.w, '闯关入口紧跟关卡按钮，不与关卡按钮重叠');
-// 离开无尽先弹结算（只结算连爆分）：主按钮对齐点击意图，且必须能返回无尽
-tapButton('stages');
-game.step(clock, 16);
-var esModal = game.getModal();
-assert.ok(esModal && esModal.title === '无尽结算', '离开无尽先弹结算');
-assert.ok((game.getRecord().endlessBest || 0) > 0, '离开无尽记录最高连爆分');
-assert.ok(!esModal.extra, '无尽结算不再出现积分翻倍广告');
-assert.ok(esModal.primary && esModal.primary.action === 'stages', '点关卡按钮后主按钮是关卡进度');
-assert.ok(esModal.secondary && esModal.secondary.action === 'back-endless', '点关卡按钮后仍可返回无尽');
-tapModal('back-endless');
-clock += 20; game.step(clock, 16);
-assert.strictEqual(game.getScreen(), 'endless', '结算弹窗返回无尽后留在无尽');
-assert.strictEqual(game.getMode(), 'endless', '返回无尽不改变模式');
-tapButton('stages');
-game.step(clock, 16);
-tapModal('stages');
-clock += 20; game.step(clock, 16);
-assert.strictEqual(game.getScreen(), 'stages', '结算后进入关卡进度');
-// 关卡进度页点「闯关」：页面按钮直接一步回闯关，不重复弹结算
-tapButton('go-play');
-clock += 20; game.step(clock, 16);
-assert.strictEqual(game.getMode(), 'play', '关卡进度页一步回闯关');
-assert.strictEqual(game.getStageState().stage.level, game.getRecord().cleared + 1, '从当前关卡继续');
-// 无尽界面：专属「无尽榜」入口 + 胶囊行「返回」按钮
-game.startEndless();
-clock += 20; game.step(clock, 16);
-assert.ok(game.getButtons().some(function (b) { return b.action === 'endless-rank'; }), '无尽界面有无尽榜入口');
-var endlessHomeBtn = game.getButtons().filter(function (b) { return b.action === 'endless-home'; })[0];
+// 无尽界面：入口胶囊全部收起，「无尽榜」为贴右缘垂直居中的悬浮球
+var endlessBtns = game.getButtons();
+assert.ok(!endlessBtns.some(function (b) { return b.action === 'stages' || b.action === 'go-play'; }), '无尽界面不显示关卡/闯关入口');
+var floatRank = endlessBtns.filter(function (b) { return b.action === 'endless-rank'; })[0];
+assert.ok(floatRank, '无尽界面有无尽榜悬浮球');
+assert.ok(floatRank.rect.x + floatRank.rect.w >= 370, '无尽榜悬浮球贴屏幕右缘');
+var endlessHomeBtn = endlessBtns.filter(function (b) { return b.action === 'endless-home'; })[0];
 assert.ok(endlessHomeBtn, '无尽界面有返回按钮');
 tapButton('endless-rank');
 game.step(clock, 16);
@@ -384,19 +443,11 @@ assert.ok(!game.getButtons().some(function (b) { return b.action === 'board-tab-
 tapButton('board-close');
 game.step(clock, 16);
 assert.strictEqual(game.getScreen(), 'endless', '关闭无尽排行榜回到无尽界面');
+// 入口收起后，离开无尽走「‹ 返回」：直接回首页并同步最高连爆分
 tapButton('endless-home');
 game.step(clock, 16);
-assert.strictEqual(game.getScreen(), 'home', '无尽界面返回按钮直接回首页');
-game.startEndless();
-clock += 20; game.step(clock, 16);
-tapButton('go-play');
-clock += 20; game.step(clock, 16);
-assert.ok(game.getModal(), 'HUD 闯关入口先弹无尽结算');
-assert.ok(game.getModal().secondary && game.getModal().secondary.action === 'back-endless', '闯关结算可返回无尽');
-tapModal('next');
-clock += 20; game.step(clock, 16);
-assert.strictEqual(game.getMode(), 'play', '结算确认后回到闯关玩法');
-assert.ok(!game.getButtons().some(function (b) { return b.action === 'go-play'; }), '闯关模式下不显示该入口');
+assert.strictEqual(game.getScreen(), 'home', '无尽返回按钮直接回首页');
+assert.ok((game.getRecord().endlessBest || 0) > 0, '离开无尽已同步最高连爆分');
 
 // 无尽入口收拢：关卡一览页不再放无尽按钮，解锁后只在首页「今日泡泡贴纸」卡里出现
 game.startStage(game.getRecord().cleared);
@@ -410,12 +461,12 @@ game.startHome();
 clock += 20; game.step(clock, 16);
 assert.ok(game.getButtons().some(function (b) { return b.action === 'home-endless'; }), '解锁后首页贴纸卡有唯一无尽入口');
 
-// 月度赛季：上月通关 60 关 → 次月重置回第 1 关，积分/段位/贴纸保留
+// 月度赛季：上月通关满一章（75 关）→ 次月重置回第 1 关，积分/段位/贴纸保留
 var seasonClock = new Date(2023, 10, 1, 12, 0, 0).getTime(); // 2023-11
 Date.now = function () { return seasonClock; };
 var rec = game.getRecord();
 rec.seasonMonth = '2023-11';
-rec.cleared = 60;
+rec.cleared = 75;
 rec.clearedMonth = '2023-11';
 rec.score = 900;
 rec.stickers = 6;
@@ -429,7 +480,7 @@ assert.ok(sm && sm.title === '新月开启！', '弹出新月提示');
 tapModal('season-ok');
 game.step(seasonClock, 16);
 assert.ok(!game.getModal(), '确认后关闭提示');
-// 未通关 60 关：跨月不重置、不打扰
+// 未通关一章：跨月不重置、不打扰
 rec.seasonMonth = '2023-12';
 rec.cleared = 17;
 rec.clearedMonth = '';
@@ -452,5 +503,88 @@ assert.strictEqual(game.getScreen(), 'board', '切换全国榜保持打开');
 tapButton('board-close');
 assert.strictEqual(game.getScreen(), 'home', '关闭排行榜回到首页');
 
+// 收藏二次确认 + 收藏册管理（隐藏 / 隐藏列表 / 恢复 / 永久删除）
+game.getRecord().walls = [
+  { name: '作品A', hidden: false, placed: [{ x: 40, y: 80, r: 16, colorId: 'blue', col: 1, row: 2 }] },
+  { name: '作品B', hidden: false, placed: [{ x: 60, y: 80, r: 16, colorId: 'red', col: 2, row: 2 }] }
+];
+game.getRecord().stickers = 1;
+game.startWall();
+seasonClock += 20; game.step(seasonClock, 16);
+var gArch = game.getPark().grid;
+game.pointerDown(gArch.x + gArch.cell / 2, gArch.y + gArch.cell / 2);
+game.pointerUp(gArch.x + gArch.cell / 2, gArch.y + gArch.cell / 2);
+var wallCount = game.getPark().walls.length;
+tapButton('wall-archive');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.ok(game.getModal() && game.getModal().title.indexOf('确定收藏') >= 0, '收藏前提示收藏后不能再改');
+tapModal('wall-archive-cancel');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getPark().walls.length, wallCount, '取消收藏不新增作品');
+assert.strictEqual(game.getPark().placed.length, 1, '取消后画板仍可继续修改');
+tapButton('wall-archive');
+seasonClock += 20; game.step(seasonClock, 16);
+tapModal('wall-archive-confirm');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getPark().walls.length, wallCount + 1, '确认后收藏成功');
+assert.ok(game.getButtons().some(function (b) { return b.action === 'wall-manage'; }), '收藏册新增管理按钮');
+assert.strictEqual(game.getButtons().filter(function (b) { return b.action === 'wall-album-open'; }).length, wallCount + 1, '正常收藏册展示全部作品');
+tapButton('wall-album-open');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.ok(game.getPark().viewAlbum >= 0, '正常视图点图鉴可打开查看');
+tapButton('wall-piece-back');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getPark().viewAlbum, -2, '查看单幅作品点返回回到收藏册');
+
+tapButton('wall-manage');
+seasonClock += 20; game.step(seasonClock, 16);
+var hideBtn = game.getButtons().filter(function (b) { return b.action === 'wall-hide'; })[0];
+assert.ok(hideBtn, '管理模式每幅作品点整卡即可隐藏');
+assert.strictEqual(game.getButtons().filter(function (b) { return b.action === 'wall-album-open'; }).length, 0,
+  '管理模式下点击图鉴不再打开查看，而是直接隐藏');
+// 点卡片中间而非右上角胶囊，验证整卡点击直接隐藏
+tap(hideBtn.rect.x + hideBtn.rect.w / 2, hideBtn.rect.y + hideBtn.rect.h / 2);
+seasonClock += 20; game.step(seasonClock, 16);
+assert.ok(parkLogic.wallEntryHidden(game.getPark().walls[hideBtn.index]), '作品已隐藏');
+assert.strictEqual(game.getPark().viewAlbum, -2, '隐藏后仍留在收藏册');
+assert.strictEqual(game.getButtons().filter(function (b) { return b.action === 'wall-album-open'; }).length, 0, '管理模式不出现打开图鉴入口');
+assert.ok(game.getButtons().some(function (b) { return b.action === 'wall-hidden-list'; }), '管理模式可进入隐藏列表');
+
+tapButton('wall-hidden-list');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getButtons().filter(function (b) { return b.action === 'wall-delete'; }).length, 1, '隐藏列表显示隐藏作品');
+assert.ok(game.getButtons().some(function (b) { return b.action === 'wall-restore'; }), '隐藏列表可恢复作品');
+tapButton('wall-delete');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.ok(game.getModal() && game.getModal().title.indexOf('永久删除') >= 0, '删除前明确提示永久不可恢复');
+tapModal('wall-delete-cancel');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getPark().walls.length, wallCount + 1, '取消删除作品保留');
+tapButton('wall-delete');
+seasonClock += 20; game.step(seasonClock, 16);
+tapModal('wall-delete-confirm');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getPark().walls.length, wallCount, '确认后永久删除');
+assert.ok(game.getSkinTip() && game.getSkinTip().text.indexOf('已永久删除') >= 0, '给出永久删除结果提示');
+
+tapButton('wall-hidden-back');
+seasonClock += 20; game.step(seasonClock, 16);
+var hideBtn2 = game.getButtons().filter(function (b) { return b.action === 'wall-hide'; })[0];
+tap(hideBtn2.rect.x + hideBtn2.rect.w / 2, hideBtn2.rect.y + hideBtn2.rect.h / 2);
+seasonClock += 20; game.step(seasonClock, 16);
+tapButton('wall-hidden-list');
+seasonClock += 20; game.step(seasonClock, 16);
+tapButton('wall-restore');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getButtons().filter(function (b) { return b.action === 'wall-delete'; }).length, 0, '恢复后隐藏列表为空');
+assert.strictEqual(game.getPark().walls.length, wallCount, '恢复不新增或删除作品');
+tapButton('wall-album-exit');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getPark().viewAlbum, -2, '隐藏列表点返回回到收藏册');
+assert.ok(game.getButtons().some(function (b) { return b.action === 'wall-manage-done'; }), '回到收藏册管理模式');
+tapButton('wall-album-exit');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getPark().viewAlbum, -1, '收藏册点返回回到泡泡图鉴画板');
+
 Date.now = realNow;
-console.log('入口集成测试通过（闯关 → 通关弹窗 → 下一关 → 失败重试 → 关卡页 → 解压关 → 无尽模式 → 存档 → 月度赛季 → 泡泡排行榜开关）');
+console.log('入口集成测试通过（闯关 → 通关弹窗 → 下一关 → 失败重试 → 关卡页 → 解压关 → 无尽模式 → 存档 → 月度赛季 → 泡泡排行榜开关 → 收藏确认与管理隐藏）');

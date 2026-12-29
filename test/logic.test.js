@@ -87,18 +87,20 @@ test('chainScore 连锁越多分越高', function () {
 });
 
 // —— 闯关：关卡定义 ——
-test('stageDef：前16关各一种玩法，第17关循环+难度递增', function () {
-  assert.strictEqual(config.stages.length, 16);
+test('stageDef：前25关各一种玩法，第26关循环+难度递增', function () {
+  assert.strictEqual(config.stages.length, 25);
   assert.strictEqual(logic.stageDef(config, 0).rule, 'clearColor');
   assert.strictEqual(logic.stageDef(config, 0).level, 1);
   assert.strictEqual(logic.stageDef(config, 11).rule, 'avoidOrder');
   assert.strictEqual(logic.stageDef(config, 12).rule, 'bigBubble');
   assert.strictEqual(logic.stageDef(config, 15).rule, 'bombBig');
-  var s17 = logic.stageDef(config, 16);
-  assert.strictEqual(s17.rule, 'clearColor');
-  assert.strictEqual(s17.loop, 1);
-  assert.ok(s17.params.count > config.stages[0].params.count, '数量递增');
-  assert.ok(s17.params.time <= config.stages[0].params.time, '时限递减');
+  assert.strictEqual(logic.stageDef(config, 16).rule, 'focusColor');
+  assert.strictEqual(logic.stageDef(config, 24).rule, 'overtime');
+  var s26 = logic.stageDef(config, 25);
+  assert.strictEqual(s26.rule, 'clearColor');
+  assert.strictEqual(s26.loop, 1);
+  assert.ok(s26.params.count > config.stages[0].params.count, '数量递增');
+  assert.ok(s26.params.time <= config.stages[0].params.time, '时限递减');
 });
 
 test('stageScale.startLoop：难度起点前移，前几关即原100关左右难度', function () {
@@ -239,14 +241,14 @@ test('clearScreen 规则：局部连锁且不补泡，清完才通关', function
 });
 
 test('scaleParams：循环关会收紧清屏时限、精准击和连击窗口', function () {
-  var loopedClear = logic.stageDef(config, 16 + 7);
+  var loopedClear = logic.stageDef(config, 25 + 7);
   assert.strictEqual(loopedClear.rule, 'clearScreen');
   assert.ok(loopedClear.params.time < config.stages[7].params.time, '清屏时限下降');
-  var loopedPrecise = logic.stageDef(config, 16 + 9);
+  var loopedPrecise = logic.stageDef(config, 25 + 9);
   assert.strictEqual(loopedPrecise.rule, 'precise');
   assert.ok(loopedPrecise.params.count > config.stages[9].params.count, '精准目标增加');
   assert.ok(loopedPrecise.params.taps <= config.stages[9].params.taps, '精准击数不增加');
-  var loopedKeep = logic.stageDef(config, 16 + 10);
+  var loopedKeep = logic.stageDef(config, 25 + 10);
   assert.strictEqual(loopedKeep.rule, 'keepChain');
   assert.ok(loopedKeep.params.window <= config.stages[10].params.window, '连击窗口收紧');
   assert.ok(loopedKeep.params.duration <= config.stages[10].params.duration, '连击时长收紧');
@@ -272,6 +274,102 @@ test('avoidOrder 规则：按顺序推进，碰炸弹失败，点回起始色可
   ss.rule.onPop({ colorId: order[1], count: mb }, 1600);
   ss.rule.onPop({ colorId: order[2], count: mb + 1 }, 1650);
   assert.ok(ss.rule.checkWin(ss.game, 1650), '重来后按顺序完成通关');
+});
+
+// —— 闯关：第 17~25 关新增玩法 ——
+test('focusColor：戳错颜色进度清零', function () {
+  var ss = logic.createStage(config, 16, FIELD, seededRng(1), 1000, false);
+  assert.strictEqual(ss.stage.rule, 'focusColor');
+  ss.rule.onPop({ colorId: 'red', count: 5 }, 1100);
+  ss.rule.onPop({ colorId: 'yellow', count: 9 }, 1200);
+  assert.ok(!ss.rule.checkWin(ss.game, 1200), '戳错后未通关');
+  assert.ok(ss.rule.hud(ss.game, 1200).progress.indexOf('0/') === 0, '进度已清零');
+  ss.rule.onPop({ colorId: 'red', count: ss.stage.params.count }, 1300);
+  assert.ok(ss.rule.checkWin(ss.game, 1300), '重新凑满通关');
+});
+
+test('tinyBubble：只数小泡，大泡忽略', function () {
+  var ss = logic.createStage(config, 17, FIELD, seededRng(1), 1000, false);
+  assert.strictEqual(ss.stage.rule, 'tinyBubble');
+  var maxR = ss.stage.params.maxR;
+  assert.strictEqual(ss.rule.beforePop({ colorId: 'yellow', r: maxR + 2 }, 1000), 'ignore', '大泡忽略');
+  assert.strictEqual(ss.rule.beforePop({ colorId: 'yellow', r: maxR - 2 }, 1000), null, '小泡放行');
+  ss.rule.beforePop({ colorId: 'yellow', r: maxR - 2 }, 1000);
+  ss.rule.onPop({ colorId: 'yellow', count: 3, bubbles: [{ r: maxR - 2 }, { r: maxR + 2 }, { r: maxR - 4 }] }, 1000);
+  assert.strictEqual(ss.rule.hud(ss.game, 1000).progress.split('/')[0], '2', '只计小泡');
+});
+
+test('pairChain：同色连续两次达标连爆记 1 对，小连爆打断', function () {
+  var ss = logic.createStage(config, 18, FIELD, seededRng(1), 1000, false);
+  var mc = ss.stage.params.minChain;
+  ss.rule.onPop({ colorId: 'red', count: mc }, 1000);
+  ss.rule.onPop({ colorId: 'red', count: mc }, 1000);
+  assert.strictEqual(ss.rule.hud(ss.game, 1000).progress, '1/' + ss.stage.params.pairs, '成 1 对');
+  ss.rule.onPop({ colorId: 'red', count: 2 }, 1000);
+  ss.rule.onPop({ colorId: 'red', count: mc }, 1000);
+  assert.strictEqual(ss.rule.hud(ss.game, 1000).progress, '1/' + ss.stage.params.pairs, '小连爆打断不成对');
+});
+
+test('chainScore：只有达标连爆计分，累计到目标通关', function () {
+  var ss = logic.createStage(config, 19, FIELD, seededRng(1), 1000, false);
+  var mc = ss.stage.params.minChain;
+  ss.rule.onPop({ colorId: 'red', count: 2 }, 1000);
+  ss.rule.onPop({ colorId: 'red', count: mc + 1 }, 1000);
+  assert.strictEqual(ss.rule.hud(ss.game, 1000).progress.split('/')[0], String(mc + 1), '落单不计分');
+  ss.rule.onPop({ colorId: 'blue', count: ss.stage.params.target }, 1000);
+  assert.ok(ss.rule.checkWin(ss.game, 1000), '积分达标通关');
+});
+
+test('shuffleBomb：炸弹色按时间轮换，HUD 同步显示', function () {
+  var ss = logic.createStage(config, 20, FIELD, seededRng(1), 1000, false);
+  var bombs = ss.stage.params.bombColors;
+  var swap = ss.stage.params.swapEvery * 1000;
+  assert.strictEqual(ss.rule.beforePop({ colorId: bombs[0] }, 1000), 'fail', '当前炸弹色失败');
+  assert.strictEqual(ss.rule.beforePop({ colorId: bombs[1] }, 1000), null, '另一色放行');
+  assert.strictEqual(ss.rule.beforePop({ colorId: bombs[1] }, 1000 + swap), 'fail', '时间到轮换炸弹');
+  assert.strictEqual(ss.rule.hud(ss.game, 1000 + swap).chips[0].colorId, bombs[1], 'HUD 跟随轮换');
+});
+
+test('ninjaHold：撑满时长通关，超容忍失败', function () {
+  var ss = logic.createStage(config, 21, FIELD, seededRng(1), 1000, false);
+  var dur = ss.stage.params.duration * 1000;
+  assert.ok(ss.rule.checkWin(ss.game, 1000 + dur), '忍住撑满通关');
+  assert.ok(!ss.rule.checkFail(ss.game, 1000 + 500), '容忍内不失败');
+  ss.rule.onPop({ colorId: 'red', count: 1 }, 1100);
+  ss.rule.onPop({ colorId: 'red', count: 1 }, 1200);
+  assert.ok(!ss.rule.checkFail(ss.game, 1200), '刚好容忍不失败');
+  ss.rule.onPop({ colorId: 'red', count: 1 }, 1300);
+  assert.ok(ss.rule.checkFail(ss.game, 1300), '超过容忍失败');
+});
+
+test('lockColor：第一击锁定目标色', function () {
+  var ss = logic.createStage(config, 22, FIELD, seededRng(1), 1000, false);
+  assert.strictEqual(ss.rule.hud(ss.game, 1000).progress, '未锁定', '开局未锁定');
+  ss.rule.onPop({ colorId: 'blue', count: 1 }, 1000);
+  var hud = ss.rule.hud(ss.game, 1000);
+  assert.ok(hud.target.indexOf('天空蓝') >= 0, '第一击锁定目标色');
+  ss.rule.onPop({ colorId: 'blue', count: ss.stage.params.count }, 1000);
+  assert.ok(ss.rule.checkWin(ss.game, 1000), '锁定后凑满通关');
+});
+
+test('frenzy：泡泡生成速度加倍', function () {
+  var ss = logic.createStage(config, 23, FIELD, seededRng(1), 1000, false);
+  assert.strictEqual(ss.stage.rule, 'frenzy');
+  assert.strictEqual(ss.rule.speed, ss.stage.params.speed, '生成速度跟随配置');
+  ss.rule.onPop({ colorId: 'red', count: ss.stage.params.count }, 1000);
+  assert.ok(ss.rule.checkWin(ss.game, 1000), '戳满通关');
+});
+
+test('overtime：达标连爆续时，凑满通关', function () {
+  var ss = logic.createStage(config, 24, FIELD, seededRng(1), 1000, false);
+  var base = ss.rule.timeLimit;
+  var mc = ss.stage.params.minChain;
+  ss.rule.onPop({ colorId: 'red', count: 2 }, 1000);
+  assert.strictEqual(ss.rule.timeLimit, base, '落单不加时');
+  ss.rule.onPop({ colorId: 'red', count: mc }, 1000);
+  assert.strictEqual(ss.rule.timeLimit, base + ss.stage.params.bonus * 1000, '连爆加时');
+  ss.rule.onPop({ colorId: 'red', count: ss.stage.params.count }, 1000);
+  assert.ok(ss.rule.checkWin(ss.game, 1000), '凑满通关');
 });
 
 test('keepChain HUD：显示连爆窗口剩余时间', function () {
@@ -305,28 +403,29 @@ test('parkKind：乐园四种玩法轮流出现', function () {
   assert.strictEqual(logic.parkKind(25), 'blow');
 });
 
-test('roundStages：无限关卡下展示当前章节一轮（16 种玩法循环）', function () {
-  // 通关 59 关（正在打第 60 关）：展示第 49~64 关一轮 16 关
+test('roundStages：无限关卡下展示当前章节一轮（25 种玩法循环）', function () {
+  // 通关 59 关（正在打第 60 关）：第 3 轮 51~75 关，共 25 关
   var rows = logic.roundStages(config, 59);
-  assert.strictEqual(rows.length, 16);
+  assert.strictEqual(rows.length, 25);
+  assert.strictEqual(rows[0].level, 51);
   assert.strictEqual(rows[0].name, '色彩入门');
-  assert.strictEqual(rows[11].level, 60);
-  // 通关 20 关：第 2 轮 17~32
+  // 通关 20 关：第 1 轮 1~25 关
   var mid = logic.roundStages(config, 20);
-  assert.strictEqual(mid.length, 16);
-  assert.strictEqual(mid[0].level, 17);
+  assert.strictEqual(mid.length, 25);
+  assert.strictEqual(mid[0].level, 1);
+  assert.strictEqual(mid[16].level, 17);
 });
 
-test('chapterInfo：无限关卡下每 60 关 = 1 章，章节名循环', function () {
+test('chapterInfo：无限关卡下每 75 关 = 1 章（25 种玩法 × 3 轮），章节名循环', function () {
   var c1 = logic.chapterInfo(0, config);
   assert.strictEqual(c1.chapter, 1);
-  assert.strictEqual(c1.size, 60);
+  assert.strictEqual(c1.size, 75);
   assert.strictEqual(c1.name, '初识泡泡');
-  var c3 = logic.chapterInfo(120, config);
+  var c3 = logic.chapterInfo(150, config);
   assert.strictEqual(c3.chapter, 3);
   assert.strictEqual(c3.name, '连爆高手');
-  // 第 61 关进入第 2 章，章节名循环回第一个
-  var c6 = logic.chapterInfo(300, config);
+  // 第 76 关进入第 2 章；第 6 章章节名循环回第一个
+  var c6 = logic.chapterInfo(449, config);
   assert.strictEqual(c6.chapter, 6);
   assert.strictEqual(c6.name, '初识泡泡');
 });
@@ -353,12 +452,13 @@ test('stageStars：按剩余时间与连爆数给 1~3 星', function () {
 });
 
 test('rebirth 转生：集星门槛、奖励与加成', function () {
-  assert.strictEqual(logic.rebirthCount(59, config), 0);
-  assert.strictEqual(logic.rebirthCount(60, config), 1);
-  assert.strictEqual(logic.rebirthCount(120, config), 2);
+  assert.strictEqual(logic.rebirthCount(74, config), 0);
+  assert.strictEqual(logic.rebirthCount(75, config), 1, '满一章（75 关）可转生');
+  assert.strictEqual(logic.rebirthCount(150, config), 2);
   assert.strictEqual(logic.rebirthStarGoal(0, config), 150);
   assert.strictEqual(logic.rebirthStarGoal(1, config), 160);
-  assert.strictEqual(logic.rebirthStarGoal(5, config), 180, '封顶满分 180');
+  assert.strictEqual(logic.rebirthStarGoal(5, config), 200);
+  assert.strictEqual(logic.rebirthStarGoal(9, config), 225, '封顶满分 225');
   var rw = logic.rebirthReward(1, config);
   assert.strictEqual(rw.bonusPct, 5);
   assert.strictEqual(rw.skin, '轮回·青');
@@ -373,33 +473,33 @@ test('monthKey/prevMonthKey：月份与上月计算', function () {
   assert.strictEqual(logic.prevMonthKey('2026-01'), '2025-12');
 });
 
-test('seasonCheck：只有上月通关 60 关才次月重置，积分/段位/贴纸永不重置', function () {
+test('seasonCheck：只有上月通关满一章（75 关）才次月重置，积分/段位/贴纸永不重置', function () {
   var may = new Date(2026, 4, 20, 12, 0, 0).getTime();
   var jun = new Date(2026, 5, 1, 12, 0, 0).getTime();
   var jul = new Date(2026, 6, 1, 12, 0, 0).getTime();
 
   // 老存档首次检查只标记月份，不误清进度
   var r = logic.createRecord();
-  r.cleared = 23; r.score = 880; r.stickers = 7; r.dailyStreak = 4;
+  r.cleared = 23; r.score = 1200; r.stickers = 7; r.dailyStreak = 4;
   var rankBefore = logic.rankInfo(r.score, config).name;
   assert.strictEqual(logic.seasonCheck(r, config, may).reset, false);
   assert.strictEqual(r.seasonMonth, '2026-05');
   assert.strictEqual(r.cleared, 23);
 
-  // 5 月未通关 60 关，6 月不重置
+  // 5 月未通关一章（75 关），6 月不重置
   assert.strictEqual(logic.seasonCheck(r, config, jun).reset, false);
-  assert.strictEqual(r.cleared, 23, '未通关 60 关保留当前关卡');
+  assert.strictEqual(r.cleared, 23, '未通关一章保留当前关卡');
   assert.strictEqual(r.seasonMonth, '2026-06');
 
-  // 6 月通关 60 关
-  r.cleared = 60; r.clearedMonth = '2026-06';
+  // 6 月通关满一章
+  r.cleared = 75; r.clearedMonth = '2026-06';
   assert.strictEqual(logic.seasonCheck(r, config, jun).reset, false, '同月不重复结算');
   var res = logic.seasonCheck(r, config, jul);
-  assert.ok(res.reset, '上月通关 60 关，次月重置');
+  assert.ok(res.reset, '上月通关满一章，次月重置');
   assert.strictEqual(r.cleared, 0, '关卡回到第 1 关');
   assert.strictEqual(r.clearedMonth, '');
   assert.strictEqual(r.monthBadges, 1, '获得 1 枚月度纪念徽章');
-  assert.strictEqual(r.score, 880 + (config.season.bonusScore || 50), '积分不清零，另给纪念奖励');
+  assert.strictEqual(r.score, 1200 + (config.season.bonusScore || 50), '积分不清零，另给纪念奖励');
   assert.strictEqual(r.stickers, 7, '贴纸保留');
   assert.strictEqual(r.dailyStreak, 4, '签到天数保留');
   assert.strictEqual(logic.rankInfo(r.score, config).name, rankBefore, '段位不重置');
@@ -410,9 +510,9 @@ test('seasonCheck：只有上月通关 60 关才次月重置，积分/段位/贴
 
   // 跨月未打开游戏（跳过了 8 月），9 月回来也不误重置
   var sep = new Date(2026, 8, 1, 12, 0, 0).getTime();
-  r.cleared = 60; r.clearedMonth = '2026-07';
+  r.cleared = 75; r.clearedMonth = '2026-07';
   assert.strictEqual(logic.seasonCheck(r, config, sep).reset, false, '非上月通关不重置');
-  assert.strictEqual(r.cleared, 60);
+  assert.strictEqual(r.cleared, 75);
 });
 
 test('rankInfo：36 阶按积分递进，带小阶与升级进度', function () {
@@ -420,23 +520,26 @@ test('rankInfo：36 阶按积分递进，带小阶与升级进度', function () 
   assert.strictEqual(r0.name, '萌芽泡');
   assert.strictEqual(r0.tier, 0);
   assert.strictEqual(r0.stepLabel, 'Ⅰ');
+  assert.strictEqual(r0.next, '萌芽泡 Ⅱ');
   assert.strictEqual(r0.toNext, config.ranks[1].min);
   var r1 = logic.rankInfo(config.ranks[1].min, config);
   assert.strictEqual(r1.name, '萌芽泡 Ⅱ');
   assert.strictEqual(r1.step, 1);
+  assert.strictEqual(r1.next, '萌芽泡 Ⅲ');
   var r3 = logic.rankInfo(config.ranks[3].min, config);
   assert.strictEqual(r3.name, '水灵泡');
   assert.strictEqual(r3.tier, 1);
+  assert.strictEqual(r3.next, '水灵泡 Ⅱ');
   var top = logic.rankInfo(config.ranks[config.ranks.length - 1].min, config);
   assert.strictEqual(top.baseName, '永恒泡');
   assert.strictEqual(top.step, 2);
   assert.strictEqual(top.infinite, false);
   assert.strictEqual(top.progress, 1);
-  var inf = logic.rankInfo(config.ranks[config.ranks.length - 1].min + 13000, config);
+  var inf = logic.rankInfo(config.ranks[config.ranks.length - 1].min + config.rankInfinite.stepScore, config);
   assert.strictEqual(inf.infinite, true);
   assert.strictEqual(inf.name, '永恒泡 Ⅱ');
   assert.strictEqual(inf.infLevel, 2);
-  var inf3 = logic.rankInfo(config.ranks[config.ranks.length - 1].min + 13000 * 2, config);
+  var inf3 = logic.rankInfo(config.ranks[config.ranks.length - 1].min + config.rankInfinite.stepScore * 2, config);
   assert.strictEqual(inf3.name, '永恒泡 Ⅲ');
   var mid = logic.rankInfo(150, config);
   assert.ok(mid.progress > 0 && mid.progress < 1, '进度在 0~1 之间');
@@ -488,7 +591,7 @@ test('grantStickers：贴纸上限自动折积分', function () {
 });
 
 test('describeStage：循环关说明跟当前目标一致', function () {
-  var stage = logic.stageDef(config, 68);
+  var stage = logic.stageDef(config, 54); // 54 % 25 = 4 → bigChain
   assert.strictEqual(stage.rule, 'bigChain');
   assert.ok(stage.brief.indexOf(String(stage.params.times)) >= 0);
   assert.ok(stage.brief.indexOf(String(stage.params.minSize)) >= 0);
@@ -559,7 +662,7 @@ test('homeStatus：展示未完成形状和下一关', function () {
   var fresh = logic.homeStatus(logic.createRecord(), config, now);
   assert.ok(fresh.canClaim);
   assert.strictEqual(fresh.playLabel, '开始闯关');
-  assert.ok(fresh.wallLine.indexOf('还没有形状') >= 0);
+  assert.ok(fresh.wallLine.indexOf('还没有作品') >= 0);
   var rec = logic.normalizeRecord({
     cleared: 3,
     stickers: 2,
@@ -570,7 +673,7 @@ test('homeStatus：展示未完成形状和下一关', function () {
   });
   var home = logic.homeStatus(rec, config, now);
   assert.ok(!home.canClaim);
-  assert.ok(home.wallLine.indexOf('形状还没拼完') >= 0);
+  assert.ok(home.wallLine.indexOf('还没拼完') >= 0);
   assert.ok(home.stickerLine.indexOf('2 张泡泡贴纸') >= 0);
   assert.strictEqual(home.level, 4);
   assert.strictEqual(home.playLabel, '继续第 4 关');
@@ -587,8 +690,17 @@ test('normalizeRecord：保留贴纸和贴纸墙', function () {
     paintColor: 'green'
   });
   assert.strictEqual(album.walls.length, 1);
-  assert.strictEqual(album.walls[0][0].col, 2);
+  assert.strictEqual(album.walls[0].placed[0].col, 2, '旧版数组收藏册兼容');
+  assert.strictEqual(album.walls[0].name, '', '旧作品无名称');
   assert.strictEqual(album.paintColor, 'green');
+  var named = logic.normalizeRecord({
+    freeName: '  小星星月亮  ',
+    walls: [{ name: '小星星月亮', hidden: true, placed: [{ x: 40, y: 80, r: 16, colorId: 'blue', col: 1, row: 2 }] }]
+  });
+  assert.strictEqual(named.freeName, '小星星月', '自由拼名称最多 4 字符，超长截断');
+  assert.strictEqual(named.walls[0].name, '小星星月', '收藏作品名称最多 4 字符');
+  assert.strictEqual(named.walls[0].hidden, true, '隐藏状态持久化');
+  assert.strictEqual(named.walls[0].placed[0].col, 1);
 });
 
 test('specialFromPop：统计金泡泡和礼物泡泡', function () {

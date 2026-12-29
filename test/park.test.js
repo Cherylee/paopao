@@ -134,7 +134,7 @@ test('贴纸墙：换颜色可改已贴的格子，同色再点取下', function
   assert.strictEqual(p.stickers, 2);
 });
 
-test('贴纸墙：拼好形状可收进收藏册，贴纸收回', function () {
+test('贴纸墙：拼好形状可收进收藏册，贴纸不返还', function () {
   var p = park.createWall(field, { stickers: 4, wall: [], paintColor: 'red' }, config);
   var a = cellAt(p, 3, 2);
   var b = cellAt(p, 4, 2);
@@ -146,9 +146,10 @@ test('贴纸墙：拼好形状可收进收藏册，贴纸收回', function () {
   assert.ok(!park.archiveWall(empty), '空墙不能收藏');
   assert.ok(park.archiveWall(p), '拼好后可以收藏');
   assert.strictEqual(p.walls.length, 1);
-  assert.strictEqual(p.walls[0].length, 3);
+  assert.strictEqual(p.walls[0].placed.length, 3);
+  assert.strictEqual(p.walls[0].name, '火箭', '收藏作品带形状名称');
   assert.strictEqual(p.placed.length, 0, '收藏后当前墙清空');
-  assert.strictEqual(p.stickers, 4, '收藏后贴纸收回，方便再拼');
+  assert.strictEqual(p.stickers, 1, '收藏不返还贴纸，贴纸已用在作品里');
   assert.strictEqual(p.viewAlbum, -2, '收藏后进入收藏册');
   p.viewAlbum = 0;
   assert.ok(!park.placeSticker(p, a.x, a.y), '看收藏时不能改墙');
@@ -195,15 +196,17 @@ test('贴纸墙：旧贴纸会归到格子上且不重叠', function () {
   assert.strictEqual(p.stickers, 3);
 });
 
-test('泡泡墙形状图鉴：11 种复杂图案，样例全部直接开放', function () {
-  assert.strictEqual(park.SHAPES.length, 11, '共 11 种形状');
-  var heart = park.SHAPES.filter(function (s) { return s.name === '爱心'; })[0];
+test('泡泡墙形状图鉴：11 种复杂图案 + 自由拼，样例全部直接开放', function () {
+  assert.strictEqual(park.SHAPES.length, 12, '共 11 种形状 + 自由拼');
+  var fixed = park.SHAPES.slice(0, 11);
+  var heart = fixed.filter(function (s) { return s.name === '爱心'; })[0];
   assert.ok(heart, '保留爱心图案');
   assert.strictEqual(park.heartCells().length, heart.need);
-  for (var i = 1; i < park.SHAPES.length; i++) {
-    assert.ok(park.SHAPES[i].need > park.SHAPES[i - 1].need, '所需贴纸数递增');
+  for (var i = 1; i < fixed.length; i++) {
+    assert.ok(fixed[i].need > fixed[i - 1].need, '所需贴纸数递增');
   }
   assert.ok(park.SHAPES.every(function (s) { return s.cols === 10 && s.rows.length === 12 && s.need <= 120; }), '所有图案匹配 10×12 墙面');
+  assert.ok(park.SHAPES[11].free && park.SHAPES[11].name === '自由', '第 12 张为自由拼');
   var wl = park.wallLayout({ x: 0, y: 0, w: 390, h: 600 }, 10, 12);
   assert.ok(wl.board.w >= 300, '拼图画板横向铺满，不再被图鉴挤窄');
   assert.ok(wl.sample.y >= wl.board.y + wl.board.h && wl.sample.w >= 300, '形状图鉴为画板下方横向条带');
@@ -219,6 +222,81 @@ test('泡泡墙形状图鉴：11 种复杂图案，样例全部直接开放', fu
   assert.strictEqual(park.currentShape(p).name, park.SHAPES[1].name, '选中的形状立即生效');
   p.selectedShape = -1;
   assert.strictEqual(park.currentShape(p).name, '火箭', '清掉选择回到第一个形状');
+});
+
+test('自由拼：贴纸按格消耗，收藏不返还，补领新贴纸后可继续贴下一幅', function () {
+  var p = park.createWall(field, { stickers: 3 }, config);
+  p.selectedShape = park.SHAPES.length - 1;
+  assert.ok(park.isFreeShape(p), '选中自由拼');
+  var g = p.grid;
+  function center(c, r) {
+    return { x: g.x + c * g.cell + g.cell / 2, y: g.y + r * g.cell + g.cell / 2 };
+  }
+  var a = center(0, 0), b = center(1, 0), c = center(2, 0), d = center(3, 0);
+  assert.ok(park.placeSticker(p, a.x, a.y), '自由拼可贴任意格');
+  assert.ok(park.placeSticker(p, b.x, b.y), '自由拼可贴任意格');
+  assert.ok(park.placeSticker(p, c.x, c.y), '自由拼可贴任意格');
+  assert.strictEqual(p.placed.length, 3, '3 张贴纸贴出 3 个位置');
+  assert.strictEqual(p.stickers, 0, '自由拼同样按格消耗贴纸');
+  assert.ok(!park.placeSticker(p, d.x, d.y), '贴纸用完不能再贴');
+  assert.ok(park.placeSticker(p, a.x, a.y), '同色再点可擦除');
+  assert.strictEqual(p.placed.length, 2, '擦除生效');
+  assert.strictEqual(p.stickers, 1, '擦除返还 1 张贴纸');
+  assert.ok(park.placeSticker(p, a.x, a.y), '擦除的贴纸可重新贴上');
+  assert.strictEqual(p.stickers, 0, '重新贴上后贴纸归零');
+
+  assert.ok(park.archiveWall(p), '自由作品可收藏');
+  assert.strictEqual(p.walls.length, 1, '收藏册新增 1 张');
+  assert.strictEqual(park.wallEntryName(p.walls[0]), '自由拼', '自由作品带自定义名称收藏');
+  assert.strictEqual(park.wallEntryPlaced(p.walls[0]).length, 3, '收藏作品保留全部泡泡');
+  assert.strictEqual(p.stickers, 0, '收藏不返还当前画板上的贴纸');
+  assert.strictEqual(p.viewAlbum, -2, '收藏后进入收藏册预览');
+  p.viewAlbum = -1;
+  assert.ok(park.isFreeShape(p), '自由图鉴仍为当前形状，可继续贴下一幅');
+  assert.ok(!park.placeSticker(p, d.x, d.y), '不领新贴纸不能再贴下一幅');
+
+  p.stickers = 3;
+  assert.ok(park.placeSticker(p, d.x, d.y), '补领贴纸后可继续贴自由图案');
+  assert.strictEqual(p.placed.length, 1, '新作品已开始');
+  assert.strictEqual(p.stickers, 2, '新作品继续正常消耗贴纸');
+  assert.ok(park.clearWall(p), '清空成功');
+  assert.strictEqual(p.stickers, 3, '清空重拼返还贴纸，不算新收藏作品');
+
+  var zero = park.createWall(field, { stickers: 0 }, config);
+  zero.selectedShape = park.SHAPES.length - 1;
+  assert.ok(!park.placeSticker(zero, a.x, a.y), '0 贴纸时自由拼也不能贴');
+});
+
+test('自由拼自定义名称：随画板存档并写进收藏册，兼容旧数组存档', function () {
+  var p = park.createWall(field, { stickers: 2, freeName: '小月亮' }, config);
+  assert.strictEqual(p.freeName, '小月亮', '读取自定义名称');
+  p.selectedShape = park.SHAPES.length - 1;
+  var pt = cellAt(p, 1, 1);
+  assert.ok(park.placeSticker(p, pt.x, pt.y));
+  assert.ok(park.archiveWall(p));
+  assert.strictEqual(p.walls[0].name, '小月亮', '收藏作品以自定义名称保存');
+  var legacy = park.createWall(field, {
+    walls: [[{ x: 1, y: 2, r: 3, colorId: 'blue', col: 0, row: 0 }]]
+  }, config);
+  assert.strictEqual(park.wallEntryName(legacy.walls[0]), '', '旧数组存档兼容');
+  assert.strictEqual(park.wallEntryPlaced(legacy.walls[0]).length, 1);
+});
+
+test('收藏册管理：隐藏、恢复与永久删除', function () {
+  var p = park.createWall(field, { stickers: 0 }, config);
+  p.walls = [
+    { name: 'A', hidden: false, placed: [{ x: 1, y: 1, r: 3, colorId: 'blue', col: 0, row: 0 }] },
+    { name: 'B', hidden: false, placed: [{ x: 2, y: 1, r: 3, colorId: 'red', col: 1, row: 0 }] }
+  ];
+  assert.strictEqual(park.setWallEntryHidden(p, 0, true), true);
+  assert.ok(park.wallEntryHidden(p.walls[0]), '可隐藏指定作品');
+  assert.ok(!park.wallEntryHidden(p.walls[1]), '其余作品不受影响');
+  assert.strictEqual(park.setWallEntryHidden(p, 0, false), true);
+  assert.ok(!park.wallEntryHidden(p.walls[0]), '可恢复到收藏册');
+  assert.strictEqual(park.deleteWallEntry(p, 0), true);
+  assert.strictEqual(p.walls.length, 1, '永久删除后作品数减少');
+  assert.strictEqual(park.wallEntryName(p.walls[0]), 'B', '删除的是指定作品');
+  assert.strictEqual(park.deleteWallEntry(p, 5), false, '越界删除不生效');
 });
 
 console.log('\n' + pass + ' 项乐园测试通过');

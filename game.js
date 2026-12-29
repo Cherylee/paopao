@@ -37,12 +37,15 @@ var nationalStatus = 'idle'; // idle|loading|done|fail
 var endlessRows = null;      // 无尽榜数据 [{nickname,score,isSelf}]
 var endlessRankStatus = 'idle'; // idle|loading|done|fail
 var boardPanelRect = null;   // 排行榜面板区域，用于点遮罩关闭
+var wallManageMode = false;  // 收藏册管理模式：可逐幅隐藏
+var wallShowHidden = false;  // 收藏册隐藏列表视图
+var pendingDeleteIndex = -1; // 待永久删除的收藏册下标
 
 /** 今日任务已领取后的轮换文案：每次进入闯关随机换一条，本局内稳定不闪烁，且避开上一条 */
 var DAILY_ALT_LABELS = [
   '泡泡圈&积分进度', '泡泡圈&段位升级', '泡泡圈&闯关进度', '泡泡圈&攒积分', '泡泡圈&小目标',
   '泡泡圈&泡泡排行', '泡泡圈&冲榜啦', '泡泡圈&好友榜', '泡泡圈&比一比',
-  '泡泡圈&有惊喜', '泡泡圈&贴纸墙', '泡泡圈&去拼贴', '泡泡圈&逛一逛', '泡泡圈&新关卡'
+  '泡泡圈&有惊喜', '泡泡圈&泡泡图鉴', '泡泡圈&去拼贴', '泡泡圈&逛一逛', '泡泡圈&新关卡'
 ];
 var dailyChipCurrent = null; // 本局展示的轮换文案
 function rollDailyChip(now) {
@@ -103,6 +106,15 @@ function rollBubbleStyle() {
   render.setBubbleStyle(bubbleStyle);
 }
 
+// 浏览器预览支持 preview.html?reset=1 一键清空本地存档，从零开始体验
+if (typeof location !== 'undefined' && typeof window !== 'undefined' &&
+    location.search && location.search.indexOf('reset=1') >= 0) {
+  try {
+    window.localStorage.removeItem(config.storage.record);
+    window.localStorage.removeItem(config.storage.legacy);
+  } catch (err) { /* 清理失败不影响启动 */ }
+}
+
 var record = logic.normalizeRecord(platform.getStorage(config.storage.record));
 if (!platform.getStorage(config.storage.record)) {
   var legacy = platform.getStorage(config.storage.legacy);
@@ -127,6 +139,8 @@ cloud.bootstrap(record, function (merged) {
   platform.setStorage(config.storage.record, record);
 });
 platform.onHide(function () { cloud.flush(record); });
+
+var homeEnterAt = Date.now(); // 进入首页时刻：用于等级形象一次性摇摆入场，播完静止
 
 var rankMascotImg = null; // 首页段位 Q 版形象兜底单图
 var rankMascotImgs = [];  // 12 大档生灵泡专属形象，按 rank.tier 直接取用（0-based）
@@ -162,6 +176,7 @@ function checkSeason(now) {
   if (screen === 'play' || screen === 'relax') {
     stageState = null;
     screen = 'home';
+    homeEnterAt = Date.now();
   }
   var tip = {
     title: '新月开启！', accent: config.theme.star,
@@ -192,14 +207,16 @@ function mergeTheme(skin) {
   return t;
 }
 
-/** 解压/无尽主题：跟随已解锁到的主题（主题随关卡轮换，泡泡外形另随机） */
+/** 首页/解压/无尽主题：跟随当前要打的关卡主题，与游戏界面保持一致，不固定某一套 */
 function relaxTheme() {
   var themes = config.themes || [];
-  if (themes.length) return mergeTheme(themes[Math.min(record.cleared, themes.length - 1)]);
-  return config.theme;
+  if (!themes.length) return config.theme;
+  var stage = logic.stageDef(config, record.cleared || 0);
+  var idx = (((stage && stage.theme) || 0) % themes.length + themes.length) % themes.length;
+  return mergeTheme(themes[idx]);
 }
 
-/** 当前生效主题：闯关用关卡主题，解压/无尽跟随解锁进度 */
+/** 当前生效主题：闯关用关卡主题，首页/解压/无尽跟随当前关卡主题 */
 function activeTheme() {
   if (mode === 'play' && stageState) return mergeTheme(logic.themeForStage(config, stageState.stage));
   return relaxTheme();
@@ -222,7 +239,11 @@ function canOfferStickerAd() {
 
 function wallHint() {
   if (!park || park.kind !== 'wall') return '';
-  if (park.viewAlbum === -2) return '点一张收藏，就能看完整形状';
+  if (park.viewAlbum === -2) {
+    if (wallShowHidden) return '隐藏的作品可恢复或永久删除';
+    if (wallManageMode) return '点任意一幅图鉴即可隐藏';
+    return '点一张收藏，就能看完整形状';
+  }
   if (park.viewAlbum >= 0) return '正在看收藏，可翻页或回到拼图';
   if (parkLogic.wallFull(park)) return '格子用完了，可改颜色，满意后点收藏';
   return '对照样例，选颜色后点格子或拖着拼';
@@ -258,6 +279,7 @@ function startHome() {
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; rewardFx = null; pendingModal = null; pendingAutoNext = null;
   screen = 'home'; mode = 'play';
+  homeEnterAt = Date.now();
   rollHomeTagline(Date.now());
   persistScore();
 }
@@ -326,7 +348,7 @@ function closeBoard() {
 }
 
 function startStage(cleared) {
-  // 闯关线到 60 关收束：再点闯关直接进无尽刷积分
+  // 闯关线到 60 关收束：再点闯关直接进无尽刷连爆分
   if (!logic.canStartStage(cleared, config)) {
     startEndless();
     return;
@@ -383,11 +405,13 @@ function startWall() {
   if (park) park.needAdLayout = canOfferStickerAd();
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null; pendingAutoNext = null;
+  wallManageMode = false; wallShowHidden = false; pendingDeleteIndex = -1;
 }
 
 function leaveWall() {
   saveWall();
   park = null;
+  wallManageMode = false; wallShowHidden = false; pendingDeleteIndex = -1;
   if (wallFromHome) startHome();
   else startStage(record.cleared);
 }
@@ -429,8 +453,16 @@ function saveWall() {
   if (!park || park.kind !== 'wall') return;
   record.stickers = park.stickers;
   record.wall = park.placed.slice();
-  record.walls = (park.walls || []).map(function (page) { return (page || []).slice(); });
+  record.walls = (park.walls || []).map(function (entry) {
+    return {
+      name: entry.name || '',
+      hidden: !!entry.hidden,
+      placed: (entry.placed || []).slice()
+    };
+  });
   record.paintColor = park.paintColor || 'blue';
+  record.freeName = park.freeName || '自由拼';
+  record.selectedShape = park.selectedShape;
   saveRecord();
 }
 
@@ -446,17 +478,124 @@ function archiveCurrentWall() {
     skinTip = { text: '先拼一个形状，再点收藏', born: Date.now(), duration: 1600 };
     return;
   }
+  // 收藏后画板清空且不再修改，先明确告知，避免误点后无法挽回
+  modal = {
+    title: '确定收藏这幅作品？',
+    lines: [
+      '收藏后就不能再修改，泡泡贴纸也不会退回',
+      (park.walls && park.walls.length >= 20)
+        ? '收藏册已满，最早一张会被替换' : '不喜欢的话，可以先点「清空」重拼'
+    ],
+    primary: { label: '确定收藏', action: 'wall-archive-confirm' },
+    secondary: { label: '再改改', action: 'wall-archive-cancel' }
+  };
+}
+
+function confirmArchiveWall() {
+  if (!park || !park.placed.length) return;
   var replacing = park.walls && park.walls.length >= 20;
   if (!parkLogic.archiveWall(park)) return;
   saveWall();
+  wallManageMode = false;
+  wallShowHidden = false;
   var pageSize = render.albumPageSize(park.field);
   var lastPage = Math.max(0, Math.ceil((park.walls.length || 1) / pageSize) - 1);
   refreshWall(-2, lastPage);
   skinTip = {
-    text: replacing ? '收藏册已满，最早一张已替换' : '已收进收藏册，泡泡贴纸收回来了',
+    text: replacing ? '收藏册满了，最早一张已替换' : '已收进收藏册，再拼要再领贴纸',
     born: Date.now(),
     duration: 1800
   };
+}
+
+/** 隐藏列表里的永久删除：不可恢复，删完刷新分页 */
+function confirmDeleteWallEntry() {
+  if (!park || pendingDeleteIndex < 0) return;
+  if (parkLogic.deleteWallEntry(park, pendingDeleteIndex)) {
+    saveWall();
+    park.albumPage = 0;
+    var remain = (park.walls || []).filter(function (e) { return parkLogic.wallEntryHidden(e); }).length;
+    skinTip = {
+      text: remain ? ('已永久删除，无法恢复 · 隐藏列表还剩 ' + remain + ' 幅') : '已永久删除，无法恢复',
+      born: Date.now(),
+      duration: 2000
+    };
+  }
+  pendingDeleteIndex = -1;
+}
+
+/** 浏览器预览自绘命名弹窗：内嵌预览面板会静默拦截 window.prompt，不能依赖原生输入框 */
+function browserNameDialog(initial, apply) {
+  var doc = (typeof document !== 'undefined') ? document : null;
+  if (!doc || !doc.body || !doc.createElement) return false;
+  var mask = doc.createElement('div');
+  mask.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:99999;' +
+    'background:rgba(30,40,55,0.45);display:flex;align-items:center;justify-content:center;padding:24px;';
+  var card = doc.createElement('div');
+  card.style.cssText = 'width:100%;max-width:300px;background:#fff;border-radius:18px;padding:20px;' +
+    'box-shadow:0 12px 36px rgba(30,40,55,0.2);font-family:sans-serif;';
+  var title = doc.createElement('div');
+  title.textContent = '给自由拼起个名字';
+  title.style.cssText = 'font-size:16px;font-weight:700;color:#2c3a4d;margin-bottom:12px;text-align:center;';
+  var input = doc.createElement('input');
+  input.type = 'text';
+  input.value = initial || '';
+  input.placeholder = '最多 4 个字，留空恢复默认';
+  input.maxLength = 4;
+  input.style.cssText = 'width:100%;box-sizing:border-box;border:1px solid #cddbe9;border-radius:10px;' +
+    'padding:10px 12px;font-size:15px;outline:none;';
+  var row = doc.createElement('div');
+  row.style.cssText = 'display:flex;gap:10px;margin-top:16px;';
+  function makeBtn(label, primary, onClick) {
+    var el = doc.createElement('button');
+    el.textContent = label;
+    el.style.cssText = 'flex:1;border:0;border-radius:10px;padding:10px;font-size:14px;font-weight:600;' +
+      'cursor:pointer;background:' + (primary ? '#5AA9E6' : '#eef3f8') + ';color:' +
+      (primary ? '#fff' : '#5a6b80') + ';';
+    el.onclick = onClick;
+    return el;
+  }
+  function close() { if (mask.parentNode) mask.parentNode.removeChild(mask); }
+  row.appendChild(makeBtn('取消', false, close));
+  row.appendChild(makeBtn('确定', true, function () { close(); apply(input.value); }));
+  card.appendChild(title); card.appendChild(input); card.appendChild(row);
+  mask.appendChild(card);
+  mask.onclick = function (e) { if (e.target === mask) close(); };
+  doc.body.appendChild(mask);
+  if (typeof setTimeout === 'function') {
+    setTimeout(function () { try { input.focus(); } catch (e) {} }, 0);
+  }
+  return true;
+}
+
+/** 自由拼：给当前作品起个名字，随存档与收藏册一起保存 */
+function askFreeName() {
+  if (!park || park.kind !== 'wall') return;
+  var current = park.freeName || '自由拼';
+  var placeholder = current === '自由拼' ? '' : current;
+  function apply(raw) {
+    if (raw === null || raw === undefined) return;
+    var name = String(raw).replace(/\s+/g, '').slice(0, 4) || '自由拼';
+    park.freeName = name;
+    saveWall();
+    skinTip = { text: '作品已命名为「' + name + '」', born: Date.now(), duration: 1600 };
+  }
+  if (typeof wx !== 'undefined' && wx && wx.showModal &&
+    (!wx.canIUse || wx.canIUse('showModal.object.editable'))) {
+    wx.showModal({
+      title: '给自由拼起个名字',
+      editable: true,
+      placeholderText: '最多 4 个字',
+      content: placeholder,
+      success: function (res) { if (res && res.confirm) apply(res.content); }
+    });
+  } else if (browserNameDialog(placeholder, apply)) {
+    // 浏览器预览已弹出自绘输入框
+  } else if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+    apply(window.prompt('给这幅自由拼起个名字（最多 4 个字，留空恢复默认）', placeholder));
+  } else {
+    skinTip = { text: '微信里点命名可自己起名字', born: Date.now(), duration: 1600 };
+  }
 }
 
 function colorOf(id) {
@@ -495,11 +634,11 @@ function fmtNum(n) {
   return String(n);
 }
 
-/** 积分落库 + 上报到好友排行榜 */
+/** 积分落库 + 上报到好友排行榜（排行榜关闭时不发起任何上报） */
 function persistScore() {
   saveRecord();
   var lb = config.leaderboard || {};
-  if (lb.key) {
+  if (lb.enabled && lb.key) {
     platform.setUserScore(lb.key, record.score || 0);
     platform.postRankScore(lb.dir, lb.key, record.score || 0);
   }
@@ -675,7 +814,7 @@ function onStageWon() {
   }
   rewardFx = {
     born: Date.now(),
-    duration: config.rewardFxMs || 1100,
+    duration: keyMoment ? (config.rewardFxKeyMs || 1500) : (config.rewardFxMs || 2400),
     // 普通关只在中间弹一句话带动下一关；关键节点仍显示通关/新主题，由弹窗承接后续
     hookOnly: !keyMoment,
     title: '通关！',
@@ -769,8 +908,8 @@ function onParkEnd() {
   modal = {
     title: kind === 'burst' ? '吹爆啦' : (kind === 'pop' ? '点完啦' : (kind === 'drag' ? '拖完啦' : '吹完啦')),
     accent: config.theme.success,
-    lines: ['轻松一下，还可以去泡泡墙拼形状'],
-    primary: { label: '去泡泡墙', action: 'wall' },
+    lines: ['轻松一下，还可以去泡泡图鉴拼贴'],
+    primary: { label: '去泡泡图鉴', action: 'wall' },
     secondary: { label: '继续闯关', action: 'next' }
   };
 }
@@ -782,6 +921,16 @@ function handleModalAction(action) {
   }
   if (action === 'double-score') {
     doubleStageScore();
+    return;
+  }
+  if (action === 'wall-archive-confirm') {
+    modal = null;
+    confirmArchiveWall();
+    return;
+  }
+  if (action === 'wall-delete-confirm') {
+    modal = null;
+    confirmDeleteWallEntry();
     return;
   }
   modal = null;
@@ -882,10 +1031,13 @@ function buildWallHud() {
   var stats;
   if (park && park.viewAlbum === -1) {
     var cur = parkLogic.currentShape(park);
+    var free = !!(cur && cur.free);
     stats = [
       { label: '剩余泡泡贴纸', value: String(stickers) },
-      { label: '当前形状', value: cur ? cur.name : '爱心' },
-      { label: '拼贴进度', value: (park.placed ? park.placed.length : 0) + '/' + (cur ? cur.need : 40) }
+      { label: '当前形状', value: cur ? (free ? '自由拼' : cur.name) : '爱心' },
+      { label: '拼贴进度', value: free
+        ? ('已贴 ' + (park.placed ? park.placed.length : 0) + ' 个 · 随心拼')
+        : ((park.placed ? park.placed.length : 0) + '/' + (cur ? cur.need : 40)) }
     ];
   } else if (park && park.viewAlbum >= 0) {
     stats = [
@@ -894,9 +1046,13 @@ function buildWallHud() {
       { label: '当前', value: (park.viewAlbum + 1) + '/' + Math.max(1, albumCount) }
     ];
   } else {
+    var visible = (park && park.walls ? park.walls : []).filter(function (e) {
+      return parkLogic.wallEntryHidden(e) === wallShowHidden;
+    }).length;
     stats = [
       { label: '剩余泡泡贴纸', value: String(stickers) },
-      { label: '已收藏', value: albumCount + ' 张' },
+      { label: wallShowHidden ? '隐藏列表' : (wallManageMode ? '收藏册管理' : '已收藏'),
+        value: (wallShowHidden || wallManageMode ? visible : albumCount) + ' 张' },
       { label: '当前页', value: ((park && park.albumPage) || 0) + 1 + '/' + ((park && park.albumPageCount) || 1) }
     ];
   }
@@ -912,11 +1068,15 @@ function buildWallHud() {
 }
 
 function buildEndlessHud() {
+  var lb = config.leaderboard || {};
   return {
     mode: 'endless',
     score: endlessGame ? endlessGame.score : 0,
     popped: endlessGame ? endlessGame.popped : 0,
-    maxCombo: endlessGame ? endlessGame.maxCombo : 0
+    maxCombo: endlessGame ? endlessGame.maxCombo : 0,
+    screenH: sys.height, // 无尽榜悬浮球垂直居中用
+    // 单机审核期间排行榜关闭：无尽榜悬浮球自动隐藏
+    endlessRankOn: !!(lb.enabled && lb.endless && lb.endless.enabled)
   };
 }
 
@@ -935,6 +1095,7 @@ function draw(now) {
     homeInfo.highlightWall = record.cleared === 0 && !record.visitedWall;
     homeInfo.mascotImg = rankMascotImg;
     homeInfo.mascotImgs = rankMascotImgs;
+    homeInfo.homeEnterAt = homeEnterAt;
     homeInfo.endlessOn = logic.endlessUnlocked(config, record.cleared);
     homeInfo.endlessBest = record.endlessBest || 0;
     homeInfo.endlessLine = '连爆分 ' + fmtNum(record.endlessBest || 0) + ' · 无限戳不限时';
@@ -960,9 +1121,17 @@ function draw(now) {
       render.drawParticles(ctx, particles, theme, now);
     } else if (mode === 'wall' && park) {
       if (park.viewAlbum === -2) {
-        var album = render.drawAlbum(ctx, park, theme, now, colorOf);
+        var album = render.drawAlbum(ctx, park, theme, now, colorOf,
+          { manage: wallManageMode, hidden: wallShowHidden });
         (album.thumbs || []).forEach(function (thumb) {
-          buttons.push({ rect: thumb.rect, action: 'wall-album-open', index: thumb.index });
+          if (thumb.hideRect) {
+            // 管理模式：点整幅图鉴直接隐藏，不再打开查看
+            buttons.push({ rect: thumb.rect, action: 'wall-hide', index: thumb.index });
+          } else {
+            if (thumb.restoreRect) buttons.push({ rect: thumb.restoreRect, action: 'wall-restore', index: thumb.index });
+            if (thumb.deleteRect) buttons.push({ rect: thumb.deleteRect, action: 'wall-delete', index: thumb.index });
+            if (!wallShowHidden) buttons.push({ rect: thumb.rect, action: 'wall-album-open', index: thumb.index });
+          }
         });
         park.albumPageCount = album.pageCount || 1;
       } else {
@@ -976,7 +1145,7 @@ function draw(now) {
             grid: viewLayout.grid,
             max: park.max,
             colors: park.colors,
-            placed: park.walls[park.viewAlbum].slice(),
+            placed: parkLogic.wallEntryPlaced(park.walls[park.viewAlbum]).slice(),
             viewAlbum: park.viewAlbum
           };
           parkLogic.snapWall(wallView);
@@ -986,6 +1155,9 @@ function draw(now) {
           wallInfo.shapes.forEach(function (card) {
             buttons.push({ rect: card.rect, action: 'wall-shape', index: card.index });
           });
+        }
+        if (wallInfo && wallInfo.nameButton) {
+          buttons.push({ rect: wallInfo.nameButton, action: 'wall-name' });
         }
       }
     }
@@ -1003,7 +1175,7 @@ function draw(now) {
       render.drawFlashes(ctx, flashes, theme, now);
       render.drawRipples(ctx, ripples, theme, now);
       render.drawParticles(ctx, particles, theme, now);
-      render.drawCombos(ctx, combos, theme, now);
+      render.drawCombos(ctx, combos, theme, now, { noScore: mode === 'endless' });
     }
 
     // HUD
@@ -1014,7 +1186,7 @@ function draw(now) {
     var hud = render.drawHud(ctx, sys.width, theme, hudInfo, sys.safeTop, sys.menuButton);
     // 排行榜覆盖期间屏蔽底层 HUD 按钮，避免遮挡/穿透误触
     if (screen !== 'board') {
-      buttons.push({ rect: hud.levelButton, action: 'stages' });
+      if (hud.levelButton) buttons.push({ rect: hud.levelButton, action: 'stages' });
       if (hud.skinButton) buttons.push({ rect: hud.skinButton, action: 'stages' });
       if (hud.backButton) buttons.push({ rect: hud.backButton, action: 'wall-done' });
       if (hud.playButton) buttons.push({ rect: hud.playButton, action: 'go-play' });
@@ -1114,26 +1286,48 @@ function draw(now) {
         render.drawButton(ctx, theme, adBtn, '看广告领3张泡泡贴纸', 'primary');
         buttons.push({ rect: adBtn, action: 'wall-ad' });
       }
-      // 四个操作按钮等宽铺满一行，避免左侧挤成一团、中间留一大块空白
+      // 尺寸分级：清空/返回小胶囊、收藏主操作、收藏册占剩余宽度做页面入口
       var actionPad = 12;
-      var actionGap = 8;
-      var actionW = (sys.width - actionPad * 2 - actionGap * 3) / 4;
-      var clearBtn = { x: actionPad, y: btnY, w: actionW, h: 40 };
-      var saveBtn = { x: actionPad + (actionW + actionGap), y: btnY, w: actionW, h: 40 };
-      var albumBtn = { x: actionPad + (actionW + actionGap) * 2, y: btnY, w: actionW, h: 40 };
-      wallBtn = { x: sys.width - actionPad - actionW, y: btnY, w: actionW, h: 40 };
+      var actionGap = 7;
+      var narrow = sys.width < 360;
+      var sideW = narrow ? 50 : 56;
+      var saveW = narrow ? 68 : 76;
+      var backW = narrow ? 50 : 56;
+      var albumW = sys.width - actionPad * 2 - sideW - saveW - backW - actionGap * 3;
+      var clearBtn = { x: actionPad, y: btnY, w: sideW, h: 40 };
+      var saveBtn = { x: clearBtn.x + clearBtn.w + actionGap, y: btnY, w: saveW, h: 40 };
+      var albumBtn = { x: saveBtn.x + saveBtn.w + actionGap, y: btnY, w: albumW, h: 40 };
+      wallBtn = { x: albumBtn.x + albumBtn.w + actionGap, y: btnY, w: backW, h: 40 };
       render.drawButton(ctx, theme, clearBtn, '清空', 'ghost');
       render.drawButton(ctx, theme, saveBtn, '收藏', park.placed.length ? 'primary' : 'ghost');
-      render.drawButton(ctx, theme, albumBtn, '收藏册', 'ghost');
+      var albumCount = (park.walls || []).filter(function (e) {
+        return !parkLogic.wallEntryHidden(e);
+      }).length;
+      render.drawWallAlbumNav(ctx, theme, albumBtn, '收藏册', albumCount);
       render.drawButton(ctx, theme, wallBtn, '返回', 'ghost');
       buttons.push({ rect: clearBtn, action: 'wall-clear' });
       buttons.push({ rect: saveBtn, action: 'wall-archive' });
       buttons.push({ rect: albumBtn, action: 'wall-album' });
     } else if (park.viewAlbum === -2) {
       wallBtn = { x: sys.width - 84, y: btnY, w: 72, h: 40 };
-      var backPaintBtn = { x: 12, y: btnY, w: sys.width - 108, h: 40 };
-      render.drawButton(ctx, theme, backPaintBtn, '回到拼图', 'primary');
-      buttons.push({ rect: backPaintBtn, action: 'wall-album-back' });
+      var albumLeftBtn = { x: 12, y: btnY, w: 68, h: 40 };
+      var albumMidBtn = { x: 84, y: btnY, w: sys.width - 180, h: 40 };
+      if (wallShowHidden) {
+        var hiddenBackBtn = { x: 12, y: btnY, w: sys.width - 108, h: 40 };
+        render.drawButton(ctx, theme, hiddenBackBtn, '返回收藏册', 'primary');
+        buttons.push({ rect: hiddenBackBtn, action: 'wall-hidden-back' });
+      } else if (wallManageMode) {
+        var hiddenN = (park.walls || []).filter(function (e) { return parkLogic.wallEntryHidden(e); }).length;
+        render.drawButton(ctx, theme, albumLeftBtn, '完成', 'ghost');
+        render.drawButton(ctx, theme, albumMidBtn, '隐藏列表 (' + hiddenN + ')', 'primary');
+        buttons.push({ rect: albumLeftBtn, action: 'wall-manage-done' });
+        buttons.push({ rect: albumMidBtn, action: 'wall-hidden-list' });
+      } else {
+        render.drawButton(ctx, theme, albumLeftBtn, '管理', 'ghost');
+        render.drawButton(ctx, theme, albumMidBtn, '回到拼图', 'primary');
+        buttons.push({ rect: albumLeftBtn, action: 'wall-manage' });
+        buttons.push({ rect: albumMidBtn, action: 'wall-album-back' });
+      }
       render.drawButton(ctx, theme, wallBtn, '返回', 'ghost');
       if ((park.albumPageCount || 1) > 1) {
         var prevPageBtn = { x: 12, y: btnY - 48, w: 84, h: 40 };
@@ -1156,7 +1350,10 @@ function draw(now) {
       buttons.push({ rect: nextBtn, action: 'wall-album-next' });
       buttons.push({ rect: galleryBtn, action: 'wall-album' });
     }
-    buttons.push({ rect: wallBtn, action: 'wall-done' });
+    // 右下角「返回」按层级回退：画板→首页，收藏册→泡泡图鉴，隐藏列表/单幅查看→收藏册
+    var wallBackAction = painting ? 'wall-done'
+      : (park.viewAlbum === -2 ? 'wall-album-exit' : 'wall-piece-back');
+    buttons.push({ rect: wallBtn, action: wallBackAction });
   }
 
   if (rewardFx) render.drawRewardFx(ctx, sys.width, sys.height, theme, rewardFx, now);
@@ -1197,12 +1394,18 @@ function onPointerStart(x, y) {
       }
     }
     var wasFull = mode === 'wall' && parkLogic.wallFull(park);
+    var beforeStickers = park ? park.stickers : 0;
+    var beforePlaced = park && park.placed ? park.placed.length : 0;
     parkLogic.pointerDown(park, x, y);
     if (mode === 'wall') {
+      var strokeAfter = park.stroke;
+      var placedAfter = park.placed.length;
       saveWall();
       syncWallLayout();
       if (!wasFull && parkLogic.wallFull(park)) {
         skinTip = { text: '格子用完了，还可以改颜色或收藏', born: Date.now(), duration: 2000 };
+      } else if (beforeStickers <= 0 && strokeAfter === 'paint' && placedAfter === beforePlaced) {
+        skinTip = { text: '泡泡贴纸用完啦，可擦除重贴或看广告领取', born: Date.now(), duration: 1800 };
       }
     }
     return;
@@ -1336,7 +1539,9 @@ function onTap(x, y) {
         return;
       }
       if (act === 'endless-rank') {
-        // 无尽榜入口只在无尽界面：先同步本局最高连爆分，再打开专属单榜
+        // 无尽榜入口只在无尽界面且排行榜开启时可用：先同步本局最高连爆分，再打开专属单榜
+        var elb = config.leaderboard || {};
+        if (!(elb.enabled && elb.endless && elb.endless.enabled)) return;
         syncEndlessBest();
         boardTab = 'endless';
         boardFromEndless = true;
@@ -1378,10 +1583,52 @@ function onTap(x, y) {
         }
         return;
       }
+      if (act === 'wall-name') { askFreeName(); return; }
       if (act === 'wall-clear') { clearCurrentWall(); return; }
       if (act === 'wall-archive') { archiveCurrentWall(); return; }
       if (act === 'wall-album') {
         park.viewAlbum = -2;
+        wallManageMode = false; wallShowHidden = false; park.albumPage = 0;
+        return;
+      }
+      if (act === 'wall-manage') {
+        wallManageMode = true; wallShowHidden = false; park.albumPage = 0;
+        return;
+      }
+      if (act === 'wall-manage-done') {
+        wallManageMode = false; park.albumPage = 0;
+        return;
+      }
+      if (act === 'wall-hidden-list') {
+        wallManageMode = false; wallShowHidden = true; park.albumPage = 0;
+        return;
+      }
+      if (act === 'wall-hidden-back') {
+        wallShowHidden = false; wallManageMode = true; park.albumPage = 0;
+        return;
+      }
+      if (act === 'wall-hide') {
+        if (parkLogic.setWallEntryHidden(park, buttons[b].index, true)) {
+          saveWall();
+          skinTip = { text: '已隐藏，可在隐藏列表查看或删除', born: now, duration: 1800 };
+        }
+        return;
+      }
+      if (act === 'wall-restore') {
+        if (parkLogic.setWallEntryHidden(park, buttons[b].index, false)) {
+          saveWall();
+          skinTip = { text: '已恢复到收藏册', born: now, duration: 1500 };
+        }
+        return;
+      }
+      if (act === 'wall-delete') {
+        pendingDeleteIndex = buttons[b].index;
+        modal = {
+          title: '永久删除这幅图鉴？',
+          lines: ['删除后无法恢复，也不能再找回', '只是不想看的话，可点「恢复」放回收藏册'],
+          primary: { label: '永久删除', action: 'wall-delete-confirm' },
+          secondary: { label: '取消', action: 'wall-delete-cancel' }
+        };
         return;
       }
       if (act === 'wall-album-open') {
@@ -1389,12 +1636,32 @@ function onTap(x, y) {
         return;
       }
       if (act === 'wall-album-back') { park.viewAlbum = -1; return; }
+      if (act === 'wall-album-exit') {
+        if (wallShowHidden) {
+          // 隐藏列表的返回：回到收藏册（管理模式）
+          wallShowHidden = false; wallManageMode = true; park.albumPage = 0;
+        } else {
+          // 收藏册的返回：回到泡泡图鉴画板
+          wallShowHidden = false; wallManageMode = false; park.viewAlbum = -1;
+        }
+        return;
+      }
+      if (act === 'wall-piece-back') {
+        // 查看单幅作品的返回：回到收藏册
+        park.viewAlbum = -2; wallManageMode = false; wallShowHidden = false; park.albumPage = 0;
+        return;
+      }
       if (act === 'wall-album-prev') {
-        if (park.viewAlbum > 0) park.viewAlbum -= 1;
+        var pi = park.viewAlbum - 1;
+        while (pi >= 0 && park.walls[pi] && parkLogic.wallEntryHidden(park.walls[pi])) pi--;
+        if (pi >= 0) park.viewAlbum = pi;
         return;
       }
       if (act === 'wall-album-next') {
-        if (park.walls && park.viewAlbum < park.walls.length - 1) park.viewAlbum += 1;
+        if (!park.walls) return;
+        var ni = park.viewAlbum + 1;
+        while (ni < park.walls.length && park.walls[ni] && parkLogic.wallEntryHidden(park.walls[ni])) ni++;
+        if (ni < park.walls.length) park.viewAlbum = ni;
         return;
       }
       if (act === 'wall-album-page-prev') {

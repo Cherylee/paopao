@@ -309,7 +309,7 @@ function drawParticles(ctx, particles, theme, now) {
   });
 }
 
-function drawCombos(ctx, combos, theme, now) {
+function drawCombos(ctx, combos, theme, now, opts) {
   combos.forEach(function (c) {
     var age = now - c.born;
     var life = Math.min(1, age / 900);
@@ -339,7 +339,7 @@ function drawCombos(ctx, combos, theme, now) {
       ctx.globalAlpha = 1 - life;
     }
     ctx.fillText(c.combo > 1 ? c.combo + ' 连爆!' : '啪!', 0, 0);
-    if (big) {
+    if (big && !(opts && opts.noScore)) {
       ctx.font = '600 13px sans-serif';
       ctx.fillStyle = theme.primaryDark;
       ctx.fillText('+' + c.combo + ' 积分', 0, size * 0.72 + 10);
@@ -607,23 +607,13 @@ function drawStageHudCard(ctx, width, theme, info, safeTop, menuButton) {
   var goldX = goldRight - goldW;
   if (info.rankLabel) {
     var rankMaxW = Math.max(52, goldX - inX - 8);
-    // 320 等窄屏空间不足时只显示 Lv.N，避免段位名被省略号截断
+    // 等级是信息不是按钮：纯文字＋星光前缀，不加底色与描边
     var rankText = rankMaxW < 90 ? String(info.rankLabel).split(' · ')[0] : info.rankLabel;
-    var rFit = fitText(ctx, rankText, rankMaxW - 16, 11, 9, '600');
-    ctx.font = '600 ' + rFit.size + 'px sans-serif';
-    var rW = Math.ceil(ctx.measureText ? ctx.measureText(rFit.text).width : rFit.text.length * 10) + 16;
-    var rH = 20, rX = inX, rY = cardY + 13;
-    var rankColor = theme.primary || theme.primaryDark || '#5AA9E6';
-    ctx.fillStyle = hexAlpha(rankColor, 0.12);
-    roundRect(ctx, rX, rY, rW, rH, rH / 2);
-    ctx.fill();
-    ctx.strokeStyle = hexAlpha(rankColor, 0.30);
-    ctx.lineWidth = 1;
-    roundRect(ctx, rX + 0.5, rY + 0.5, rW - 1, rH - 1, rH / 2);
-    ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = theme.primaryDark;
-    ctx.fillText(rFit.text, rX + rW / 2, rY + rH / 2 + 0.5);
+    var rFit = fitText(ctx, '✦ ' + rankText, rankMaxW - 6, 12, 9, '700');
+    ctx.font = '700 ' + rFit.size + 'px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = theme.primaryDark || theme.primary;
+    ctx.fillText(rFit.text, inX, cardY + 23);
   }
   var dailyButton = null;
   if (info.dailyLabel) {
@@ -852,24 +842,26 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
       ctx.font = '600 11.5px sans-serif';
       ctx.fillText('‹ 返回', homeButton.x + homeButton.w / 2, layout.headerY + 0.5);
     }
-    var headTitle = isEndless ? '无尽模式' : '泡泡墙';
+    var headTitle = isEndless ? '无尽模式' : '泡泡图鉴';
     var titleFit = fitText(ctx, headTitle, Math.min(width - pad * 2 - (isEndless ? 120 : 24), 130), 13, 10, '700');
     ctx.fillStyle = theme.primaryDark;
     ctx.font = '700 ' + titleFit.size + 'px sans-serif';
     ctx.fillText(titleFit.text, width / 2, layout.headerY + 0.5);
     if (isEndless) {
-      var navGap = 8;
-      lbW = Math.min(68, Math.floor((layout.headRight - pad - navGap * 2) / 3));
+      lbW = 0; // 无尽顶栏不放入口胶囊，无尽榜改为屏幕侧边悬浮按钮
     } else {
       lbW = 62;
     }
     lbX = pad;
   }
-  var levelButton = { x: lbX, y: lbY, w: lbW, h: lbH };
-  if (isEndless || isWall) drawHudChip(ctx, theme, levelButton, '关卡', { clickable: true, plainArrow: true });
-  else drawHudChip(ctx, theme, levelButton,
-    hasLevel ? ('关卡 · 第' + info.level + '关 · ' + (info.stageName || '')) : '关卡',
-    { clickable: true });
+  // 泡泡墙不显示「关卡」入口，无尽模式入口全部收起；其余模式照常
+  var levelButton = null;
+  if (!isWall && !isEndless) {
+    levelButton = { x: lbX, y: lbY, w: lbW, h: lbH };
+    drawHudChip(ctx, theme, levelButton,
+      hasLevel ? ('关卡 · 第' + info.level + '关 · ' + (info.stageName || '')) : '关卡',
+      { clickable: true });
+  }
 
   var dailyButton = null;
   if (info.dailyLabel) {
@@ -879,8 +871,8 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
 
   var skinButton = null;
   if (info.skinName && !isEndless && (info.mode === 'relax' || info.mode === 'park' || isWall)) {
-    var sbW = isWall ? 62 : 64, sbX = lbX + lbW + 8;
-    // 泡泡墙顶部已去掉重复「返回」，皮肤入口只需不超出右边界即可稳定显示
+    var sbW = isWall ? 66 : 64, sbX = isWall ? pad : lbX + lbW + 8;
+    // 泡泡墙已去掉关卡与顶部返回，皮肤入口贴左且不超出右边界
     var wallFits = !isWall || (sbX + sbW <= layout.headRight - 8);
     if (wallFits) {
       skinButton = { x: sbX, y: lbY, w: sbW, h: lbH };
@@ -888,39 +880,80 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     }
   }
 
-  // 无尽模式「闯关 ›」「无尽榜 ›」紧跟「关卡 ›」成组靠左；「‹ 返回」在吸顶栏左侧
+  // 无尽模式：关卡/闯关入口收起；「无尽榜」做成客服悬浮球式侧边浮钮（排行榜关闭时自动隐藏）
   var backButton = null;
   var playButton = null;
-  if (isEndless) {
-    var navGap2 = 8;
-    var exitBtn = { x: lbX + lbW + navGap2, y: lbY, w: lbW, h: lbH };
-    drawHudChip(ctx, theme, exitBtn, '闯关', { clickable: true, plainArrow: true });
-    playButton = exitBtn;
-    rankButton = { x: exitBtn.x + lbW + navGap2, y: lbY, w: lbW, h: lbH };
-    drawHudChip(ctx, theme, rankButton, '无尽榜', { clickable: true, plainArrow: true });
+  if (isEndless && info.endlessRankOn !== false) {
+    // B 方案：奶泡浮雕竖排悬浮球 —— 白渐变底＋顶部内高光＋底部内阴影＋主题色描边＋领奖台图标
+    var fw = 42, fh = 78;
+    var fx = width - fw - 8;
+    var fy = Math.max((info.screenH || 560) / 2 - fh / 2, layout.panelY + 8);
+    rankButton = { x: fx, y: fy, w: fw, h: fh };
+    var accent = theme.primary || theme.primaryDark || '#5AA9E6';
+    var deep = theme.primaryDark || accent;
+    // 奶泡主体：竖向白渐变＋轻投影
+    ctx.save();
+    ctx.shadowColor = 'rgba(90,130,180,0.25)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 4;
+    var bodyGrad = ctx.createLinearGradient(fx, fy, fx, fy + fh);
+    bodyGrad.addColorStop(0, '#FFFFFF');
+    bodyGrad.addColorStop(1, '#EFF7FE');
+    ctx.fillStyle = bodyGrad;
+    roundRect(ctx, fx, fy, fw, fh, fw / 2);
+    ctx.fill();
+    ctx.restore();
+    // 主题色描边
+    ctx.strokeStyle = hexAlpha(accent, 0.55);
+    ctx.lineWidth = 1.5;
+    roundRect(ctx, fx + 0.75, fy + 0.75, fw - 1.5, fh - 1.5, fw / 2 - 0.75);
+    ctx.stroke();
+    // 内高光：顶部白色细线＋底部淡蓝内阴影，裁剪进胶囊
+    ctx.save();
+    roundRect(ctx, fx, fy, fw, fh, fw / 2);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    roundRect(ctx, fx + 5, fy + 2, fw - 10, 2.5, 1.25);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(160,195,230,0.4)';
+    roundRect(ctx, fx + 5, fy + fh - 6.5, fw - 10, 3.5, 1.75);
+    ctx.fill();
+    ctx.restore();
+    // 领奖台图标：三根渐高的柱子＋三颗金星
+    var icX = fx + fw / 2;
+    var px = icX - 11, py = fy + 11, s = 0.92;
+    ctx.fillStyle = hexAlpha(accent, 0.5);
+    roundRect(ctx, px + 3 * s, py + 13 * s, 5 * s, 7 * s, 1.1 * s);
+    ctx.fill();
+    ctx.fillStyle = deep;
+    roundRect(ctx, px + 9.5 * s, py + 8 * s, 5 * s, 12 * s, 1.1 * s);
+    ctx.fill();
+    ctx.fillStyle = hexAlpha(accent, 0.5);
+    roundRect(ctx, px + 16 * s, py + 11 * s, 5 * s, 9 * s, 1.1 * s);
+    ctx.fill();
+    ctx.fillStyle = '#FFD86B';
+    ctx.beginPath(); ctx.arc(px + 5.5 * s, py + 10.5 * s, 1.6 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(px + 12 * s, py + 5 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(px + 18.5 * s, py + 8.5 * s, 1.5 * s, 0, Math.PI * 2); ctx.fill();
+    // 竖排「无尽 / 榜」
+    ctx.textAlign = 'center';
+    ctx.fillStyle = deep;
+    ctx.font = '700 11.5px sans-serif';
+    ctx.fillText('无尽', icX, fy + 47);
+    ctx.fillText('榜', icX, fy + 61);
   }
   // 标题右对齐时避开右侧固定按钮
   var titleRight = isEndless ? layout.headRight
     : ((backButton || playButton) ? (backButton || playButton).x - 8 : layout.headRight);
 
-  // 标题行右侧显示当前等级与段位（不挤占按钮行）
+  // 标题行右侧显示当前等级与段位（纯文字信息，不做成标签按钮）
   if (info.rankLabel) {
     var rMaxW = Math.max(60, titleRight - (pad + 98));
-    var rFit = fitText(ctx, info.rankLabel, rMaxW - 16, 11, 9, '600');
-    ctx.font = '600 ' + rFit.size + 'px sans-serif';
-    var rW = Math.ceil(ctx.measureText ? ctx.measureText(rFit.text).width : rFit.text.length * 10) + 16;
-    var rH = 20, rX = titleRight - rW, rY = layout.headerY - rH / 2;
-    var rankColor = theme.primary || theme.primaryDark || '#5AA9E6';
-    ctx.fillStyle = hexAlpha(rankColor, 0.12);
-    roundRect(ctx, rX, rY, rW, rH, rH / 2);
-    ctx.fill();
-    ctx.strokeStyle = hexAlpha(rankColor, 0.30);
-    ctx.lineWidth = 1;
-    roundRect(ctx, rX + 0.5, rY + 0.5, rW - 1, rH - 1, rH / 2);
-    ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = theme.primaryDark;
-    ctx.fillText(rFit.text, rX + rW / 2, layout.headerY + 0.5);
+    var rFit = fitText(ctx, '✦ ' + info.rankLabel, rMaxW, 12, 9, '700');
+    ctx.font = '700 ' + rFit.size + 'px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = theme.primaryDark || theme.primary;
+    ctx.fillText(rFit.text, titleRight, layout.headerY + 0.5);
   }
 
   // 其他模式的标题在按钮行右侧；闯关模式的「第 N 关 · 关卡名」已整段收进关卡按钮，不再重复
@@ -1199,7 +1232,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
 
   ctx.restore();
   return {
-    levelButton: { x: lbX, y: lbY, w: lbW, h: lbH },
+    levelButton: levelButton,
     skinButton: skinButton,
     backButton: backButton,
     playButton: playButton,
@@ -1332,6 +1365,52 @@ function drawButton(ctx, theme, rect, label, style) {
   ctx.textBaseline = 'middle';
   ctx.font = '600 ' + fit.size + 'px sans-serif';
   ctx.fillText(fit.text, rect.x + rect.w / 2, rect.y + rect.h / 2 + 0.5);
+  ctx.restore();
+  return rect;
+}
+
+/** 泡泡图鉴底部「收藏册」页面入口：线性描边＋数量角标＋›，区别于清空/收藏/返回等功能按钮 */
+function drawWallAlbumNav(ctx, theme, rect, label, count) {
+  var accent = theme.primaryDark || theme.primary || '#5AA9E6';
+  var r = Math.min(14, rect.h * 0.36);
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,255,255,0.42)';
+  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, r);
+  ctx.fill();
+  ctx.strokeStyle = hexAlpha(accent, 0.72);
+  ctx.lineWidth = 1;
+  roundRect(ctx, rect.x + 0.5, rect.y + 0.5, rect.w - 1, rect.h - 1, r);
+  ctx.stroke();
+
+  var num = Math.max(0, count || 0);
+  var badgeW = num > 0 ? (num >= 10 ? 22 : 17) : 0;
+  var gap = 4;
+  var arrowW = 9;
+  var fit = fitText(ctx, label, rect.w - badgeW - arrowW - gap * 2 - 16, 12, 9, '600');
+  ctx.font = '600 ' + fit.size + 'px sans-serif';
+  var labelW = ctx.measureText ? ctx.measureText(fit.text).width : fit.text.length * fit.size;
+  var totalW = labelW + (badgeW ? gap + badgeW : 0) + gap + arrowW;
+  var x = rect.x + (rect.w - totalW) / 2;
+  var cy = rect.y + rect.h / 2 + 0.5;
+  ctx.fillStyle = accent;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(fit.text, x, cy);
+
+  if (badgeW) {
+    var bx = x + labelW + gap;
+    ctx.fillStyle = theme.primary || accent;
+    roundRect(ctx, bx, cy - 8, badgeW, 16, 8);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(num), bx + badgeW / 2, cy + 0.5);
+  }
+  ctx.fillStyle = accent;
+  ctx.font = '600 13px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('›', x + labelW + (badgeW ? gap + badgeW : 0) + gap, cy - 0.5);
   ctx.restore();
   return rect;
 }
@@ -1635,7 +1714,24 @@ function mixRankColor(hex, lighten, t) {
  * 段位 Q 版漫画形象：白色奶萌小泡泡，墨线描边 + 睫毛大眼 + 张嘴笑 + 斜线腮红，
  * 头顶戴银色三尖皇冠（银渐变 + 圆珠 + 冰蓝宝石）。不按段位染色，避免发灰。
  */
-function drawRankMascot(ctx, cx, cy, r, rank, img) {
+var RANK_WOBBLE_MS = 2400; // 首页形象入场一次性摇摆时长，播完静止不循环
+
+function drawRankMascot(ctx, cx, cy, r, rank, img, enterAt, now) {
+  // 入场一次性左右摇摆：以底部为轴衰减摆动，约 3 个来回后归位静止
+  var wob = 0;
+  if (typeof enterAt === 'number' && typeof now === 'number') {
+    var wt = now - enterAt;
+    if (wt >= 0 && wt < RANK_WOBBLE_MS) {
+      var wp = wt / RANK_WOBBLE_MS;
+      wob = (8 * Math.PI / 180) * Math.sin(2 * Math.PI * wt / 850) * Math.pow(1 - wp, 1.25);
+    }
+  }
+  if (wob) {
+    ctx.save();
+    ctx.translate(cx, cy + r * 1.05);
+    ctx.rotate(wob);
+    ctx.translate(-cx, -(cy + r * 1.05));
+  }
   // 优先使用 PNG 形象素材：12 大档生灵泡各有专属形象，按 rank.tier 直接取用
   var chosen = img;
   if (Array.isArray(img)) {
@@ -1648,6 +1744,7 @@ function drawRankMascot(ctx, cx, cy, r, rank, img) {
     ctx.save();
     ctx.drawImage(chosen, cx - size / 2, cy - r * 1.42, size, size);
     ctx.restore();
+    if (wob) ctx.restore();
     return;
   }
   var idx = rank && typeof rank.tier === 'number' ? rank.tier : (rank && typeof rank.index === 'number' ? rank.index : 0);
@@ -1903,6 +2000,7 @@ function drawRankMascot(ctx, cx, cy, r, rank, img) {
     drawSparkle(cx + r * 1.04, cy - r * 0.62, r * 0.17, '#FFD86B');
   }
   ctx.restore();
+  if (wob) ctx.restore();
 }
 
 /**
@@ -1938,7 +2036,7 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
     var rp = 14;
     var mascotR = 30 * compact;
     var mascotCy = top + 62 + 10 + 1.42 * mascotR;
-    drawRankMascot(ctx, width / 2, mascotCy, mascotR, data.rank, data.mascotImgs || data.mascotImg);
+    drawRankMascot(ctx, width / 2, mascotCy, mascotR, data.rank, data.mascotImgs || data.mascotImg, data.homeEnterAt, t);
 
     var rankCardY = Math.round(mascotCy + 1.08 * mascotR + 6);
     var rankCardH = Math.round(118 * compact);
@@ -1961,36 +2059,41 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
     ctx.fillStyle = theme.textMuted;
     ctx.font = '500 ' + lvFit.size + 'px sans-serif';
     ctx.fillText(lvFit.text, nameX, rankCardY + Math.round(50 * compact));
-    var barX = nameX, barW = textW, barY = rankCardY + Math.round(67 * compact), barH = 9;
-    ctx.fillStyle = '#FFFFFF';
+    var barX = nameX, barW = textW, barY = rankCardY + Math.round(67 * compact), barH = 10;
+    var accent = theme.primary || '#5AA9E6';
+    // 内嵌凹槽：淡主题色槽 + 顶部内阴影 + 底部外高光，不做滑块手柄
+    ctx.fillStyle = hexAlpha(accent, 0.12);
     roundRect(ctx, barX, barY, barW, barH, barH / 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+    ctx.strokeStyle = hexAlpha(accent, 0.14);
     ctx.lineWidth = 1;
-    roundRect(ctx, barX, barY, barW, barH, barH / 2);
+    ctx.beginPath();
+    ctx.moveTo(barX + barH / 2, barY + 0.5);
+    ctx.lineTo(barX + barW - barH / 2, barY + 0.5);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    ctx.moveTo(barX + barH / 2, barY + barH + 0.5);
+    ctx.lineTo(barX + barW - barH / 2, barY + barH + 0.5);
     ctx.stroke();
     var prog = data.rank.progress || 0;
     if (prog > 0) {
-      var fillW = Math.max(barH, Math.min(barW, barW * prog));
-      var barGrad = ctx.createLinearGradient(barX, barY, barX + fillW, barY);
-      barGrad.addColorStop(0, theme.primary || '#5AA9E6');
-      barGrad.addColorStop(1, mixRankColor(theme.primary || '#5AA9E6', true, 0.32));
+      var innerW = Math.max(0, barW - 2), innerH = barH - 2;
+      var fillW = Math.max(innerH, Math.min(innerW, innerW * prog));
+      var barGrad = ctx.createLinearGradient(barX, barY + 1, barX, barY + barH - 1);
+      barGrad.addColorStop(0, mixRankColor(accent, true, 0.14));
+      barGrad.addColorStop(1, mixRankColor(accent, false, 0.08));
       ctx.fillStyle = barGrad;
-      roundRect(ctx, barX, barY, fillW, barH, barH / 2);
+      roundRect(ctx, barX + 1, barY + 1, fillW, innerH, innerH / 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.45)';
-      roundRect(ctx, barX + 3, barY + 2, Math.max(2, fillW - 6), 2.5, 1.25);
-      ctx.fill();
-      var knobX = barX + fillW - barH / 2;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(knobX, barY + barH / 2, 5.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = theme.primary || '#5AA9E6';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(knobX, barY + barH / 2, 5.5, 0, Math.PI * 2);
-      ctx.stroke();
+      if (fillW > innerH + 2) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(barX + 1 + innerH / 2, barY + 1.5);
+        ctx.lineTo(barX + 1 + fillW - innerH / 2, barY + 1.5);
+        ctx.stroke();
+      }
     }
     var subY = rankCardY + Math.round(99 * compact);
     var rankOn = data.leaderboardOn !== false;
@@ -2100,7 +2203,7 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
   ctx.textAlign = 'left';
   ctx.fillStyle = theme.textMuted;
   ctx.font = '600 11px sans-serif';
-  ctx.fillText('贴纸墙', pad + 14, ry + 15);
+  ctx.fillText('泡泡图鉴', pad + 14, ry + 15);
   var wallFit = fitText(ctx, data.wallLine || '', cardW - 120, 13, 10, '600');
   ctx.fillStyle = theme.text;
   ctx.font = '600 ' + wallFit.size + 'px sans-serif';
@@ -2123,7 +2226,7 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
     ctx.stroke();
     ctx.restore();
   }
-  drawHomeMiniButton(ctx, theme, wallRect, '去拼形状');
+  drawHomeMiniButton(ctx, theme, wallRect, '去拼泡泡 ›');
   buttons.push({ rect: wallRect, action: 'home-wall' });
 
   // 解锁无尽后：同一张卡内新增一行无尽入口，其他地方不再重复放无尽按钮
@@ -2145,7 +2248,7 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
     ctx.font = '600 ' + endFit.size + 'px sans-serif';
     ctx.fillText(endFit.text, pad + 14, ry + Math.min(31, row3H - 10));
     var endRect = { x: pad + cardW - 92, y: ry + Math.max(4, (row3H - miniH) / 2), w: 78, h: miniH };
-    drawHomeMiniButton(ctx, theme, endRect, '去无尽 ›');
+    drawHomeMiniButton(ctx, theme, endRect, '解压连爆 ›');
     buttons.push({ rect: endRect, action: 'home-endless' });
   }
 
@@ -2237,7 +2340,7 @@ function drawStages(ctx, width, height, theme, info, safeTop, safeBottom, menuBu
   var backRect = { x: cx - 128, y: btnY, w: 112, h: 36 };
   var wallRect = { x: cx + 16, y: btnY, w: 112, h: 36 };
   drawButton(ctx, theme, backRect, '知道了', 'primary');
-  drawButton(ctx, theme, wallRect, '贴纸墙', 'ghost');
+  drawButton(ctx, theme, wallRect, '泡泡图鉴', 'ghost');
   return { backButton: backRect, wallButton: wallRect };
 }
 
@@ -2384,7 +2487,7 @@ function drawWallBoard(ctx, board, theme) {
  * 形状内 'X' 为彩色泡泡、'o' 为白色点缀；锁住时只画灰色空心雏形。
  * crop=true 时按图案实际占用范围裁切（缩略图用），否则画完整 10×12 网格（大图对照用）。
  */
-function drawShapeDots(ctx, shape, box, solid, locked, crop, guide) {
+function shapeGridMetrics(shape, box, crop) {
   var allRows = shape.rows || [];
   var totalR = allRows.length;
   var totalC = shape.cols || (allRows[0] ? allRows[0].length : 10);
@@ -2392,10 +2495,19 @@ function drawShapeDots(ctx, shape, box, solid, locked, crop, guide) {
   var rows = b.maxR - b.minR + 1;
   var cols = b.maxC - b.minC + 1;
   var cell = Math.min(box.w / cols, box.h / rows);
-  var ox = box.x + (box.w - cell * cols) / 2;
-  var oy = box.y + (box.h - cell * rows) / 2;
-  var dotR = Math.max(1.0, cell * 0.38);
-  var gap = Math.max(0.4, cell * 0.06);
+  return {
+    box: box, b: b, rows: rows, cols: cols, cell: cell,
+    ox: box.x + (box.w - cell * cols) / 2,
+    oy: box.y + (box.h - cell * rows) / 2,
+    dotR: Math.max(1.0, cell * 0.38),
+    gap: Math.max(0.4, cell * 0.06)
+  };
+}
+
+function drawShapeDots(ctx, shape, box, solid, locked, crop, guide) {
+  var m = shapeGridMetrics(shape, box, crop);
+  var allRows = shape.rows || [];
+  var b = m.b, cell = m.cell, ox = m.ox, oy = m.oy, dotR = m.dotR, gap = m.gap;
   for (var r = b.minR; r <= b.maxR; r++) {
     for (var c = b.minC; c <= b.maxC; c++) {
       var ch = allRows[r] ? allRows[r].charAt(c) : '.';
@@ -2448,15 +2560,70 @@ function drawLockIcon(ctx, x, y, size, color) {
   ctx.restore();
 }
 
-/** 贴纸墙形状图鉴：底部横向条带。左侧当前形状大图，右侧 2×6 卡片可点选 */
+/** 把画板上已贴的泡泡按格坐标同步画到图鉴缩略预览里 */
+function drawPlacedDots(ctx, m, park, colorOf) {
+  var placed = (park && park.placed) || [];
+  var cell = m.cell, ox = m.ox, oy = m.oy, dotR = m.dotR;
+  placed.forEach(function (b) {
+    if (typeof b.col !== 'number' || typeof b.row !== 'number') return;
+    var px = ox + (b.col - m.b.minC) * cell + cell / 2;
+    var py = oy + (b.row - m.b.minR) * cell + cell / 2;
+    if (px < m.box.x - cell || px > m.box.x + m.box.w + cell
+      || py < m.box.y - cell || py > m.box.y + m.box.h + cell) return;
+    var color = (colorOf && colorOf(b.colorId)) || {};
+    ctx.beginPath();
+    ctx.fillStyle = color.solid || '#57B7F4';
+    ctx.arc(px, py, dotR, 0, Math.PI * 2);
+    ctx.fill();
+    if (cell >= 7) {
+      ctx.beginPath();
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.arc(px - dotR * 0.28, py - dotR * 0.3, Math.max(0.7, dotR * 0.22), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}
+
+/** 自由拼图鉴：无固定轮廓，展示 10×12 空心圈圈阵列，已贴的格子同步点亮 */
+function drawFreeDots(ctx, box, theme, selected, park, colorOf) {
+  var shape = parkLogic.SHAPES[parkLogic.SHAPES.length - 1];
+  var m = shapeGridMetrics(shape, box, false);
+  var cell = m.cell, ox = m.ox, oy = m.oy, dotR = m.dotR;
+  ctx.save();
+  ctx.strokeStyle = hexAlpha(theme.primary || theme.primaryDark || '#5AA9E6', selected ? 0.55 : 0.36);
+  ctx.lineWidth = Math.max(0.6, cell * 0.09);
+  for (var r = m.b.minR; r <= m.b.maxR; r++) {
+    for (var c = m.b.minC; c <= m.b.maxC; c++) {
+      var px = ox + c * cell + cell / 2;
+      var py = oy + r * cell + cell / 2;
+      ctx.beginPath();
+      ctx.arc(px, py, dotR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  drawPlacedDots(ctx, m, park, colorOf);
+  ctx.restore();
+}
+
+/** 图鉴实时预览：目标轮廓/自由圈圈 + 当前画板已贴的彩色泡泡 */
+function drawLivePreview(ctx, park, shape, box, theme, selected, locked, colorOf) {
+  if (shape.free) {
+    drawFreeDots(ctx, box, theme, selected, park, colorOf);
+    return;
+  }
+  drawShapeDots(ctx, shape, box, null, locked, true);
+  drawPlacedDots(ctx, shapeGridMetrics(shape, box, true), park, colorOf);
+}
+
+/** 贴纸墙形状图鉴：底部横向条带。左侧当前形状实时预览，右侧 2×6 卡片可点选 */
 function drawShapeGuide(ctx, park, sample, theme, now, colorOf) {
-  if (!sample || !sample.w || sample.h < 60) return [];
+  var result = { cards: [], nameButton: null };
+  if (!sample || !sample.w || sample.h < 60) return result;
   var shapes = parkLogic.SHAPES || [];
-  // 图鉴缩略图与画板样例统一用暗灰占位泡泡，只有真正贴上去的才显示彩色
   var solid = null;
   var stickers = (park && park.stickers) || 0;
   var cur = parkLogic.currentShape(park);
-  var btns = [];
+  var btns = result.cards;
   ctx.save();
   ctx.fillStyle = 'rgba(255,255,255,0.92)';
   roundRect(ctx, sample.x, sample.y, sample.w, sample.h, 16);
@@ -2475,16 +2642,22 @@ function drawShapeGuide(ctx, park, sample, theme, now, colorOf) {
   var infoX = sample.x + pad;
   ctx.fillStyle = theme.primaryDark;
   ctx.font = '600 11px sans-serif';
-  ctx.fillText('形状图鉴', infoX + infoW / 2, sample.y + 14);
+  ctx.fillText('泡泡图鉴', infoX + infoW / 2, sample.y + 14);
   if (cur) {
     var bigBox = { x: infoX + 2, y: sample.y + 24, w: infoW - 4, h: Math.max(30, sample.h - 46) };
     var curLocked = !parkLogic.shapeUnlocked(park, cur);
-    drawShapeDots(ctx, cur, bigBox, solid, curLocked, true);
+    drawLivePreview(ctx, park, cur, bigBox, theme, true, curLocked, colorOf);
     if (curLocked) drawLockIcon(ctx, bigBox.x + bigBox.w - 8, bigBox.y + 8, 11, theme.textMuted);
-    ctx.fillStyle = curLocked ? theme.textMuted : theme.text;
-    ctx.font = '600 10px sans-serif';
-    ctx.fillText(cur.name + (curLocked ? ' 还差' + (cur.need - stickers) + '张' : ' 需' + cur.need + '张'),
-      infoX + infoW / 2, sample.y + sample.h - 11);
+    var label = cur.free
+      ? ('✎ ' + (park.freeName || '自由拼'))
+      : (cur.name + (curLocked ? ' 还差' + (cur.need - stickers) + '张' : ' 需' + cur.need + '张'));
+    var labelFit = fitText(ctx, label, infoW - 2, 10, 8, '600');
+    ctx.fillStyle = cur.free ? (theme.primaryDark || theme.text) : (curLocked ? theme.textMuted : theme.text);
+    ctx.font = '600 ' + labelFit.size + 'px sans-serif';
+    ctx.fillText(labelFit.text, infoX + infoW / 2, sample.y + sample.h - 11);
+    if (cur.free) {
+      result.nameButton = { x: infoX - 2, y: sample.y + sample.h - 26, w: infoW + 4, h: 26 };
+    }
   }
 
   var listX = infoX + infoW + 6;
@@ -2493,9 +2666,9 @@ function drawShapeGuide(ctx, park, sample, theme, now, colorOf) {
   var cardGap = 4;
   var cardW = (listW - cardGap * (cardCols - 1)) / cardCols;
   var cardH = (sample.h - pad * 2 - cardGap) / 2;
-  if (cardW < 18 || cardH < 26) {
+  if (cardW < 16 || cardH < 20) {
     ctx.restore();
-    return btns;
+    return result;
   }
   for (var i = 0; i < shapes.length; i++) {
     var sh = shapes[i];
@@ -2514,25 +2687,27 @@ function drawShapeGuide(ctx, park, sample, theme, now, colorOf) {
     ctx.stroke();
     ctx.globalAlpha = 1;
     var thumb = { x: cx + 3, y: cy + 3, w: cardW - 6, h: Math.max(12, cardH - 17) };
-    drawShapeDots(ctx, sh, thumb, solid, !unlocked, true);
-    // 所需贴纸数放在缩略图右上角小角标，不挤占名称行
+    if (selected) drawLivePreview(ctx, park, sh, thumb, theme, true, !unlocked, colorOf);
+    else if (sh.free) drawFreeDots(ctx, thumb, theme, false, { placed: [] }, colorOf);
+    else drawShapeDots(ctx, sh, thumb, solid, !unlocked, true);
+    // 所需贴纸数放在缩略图右上角小角标，自由拼显示 ✦，不挤占名称行
     ctx.fillStyle = unlocked ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.7)';
     roundRect(ctx, thumb.x + thumb.w - 16, thumb.y + 1, 15, 11, 4);
     ctx.fill();
     ctx.fillStyle = unlocked ? theme.primaryDark : theme.textMuted;
-    ctx.font = '600 8px sans-serif';
-    ctx.fillText(String(sh.need), thumb.x + thumb.w - 8.5, thumb.y + 6.5);
+    ctx.font = sh.free ? '700 9px sans-serif' : '600 8px sans-serif';
+    ctx.fillText(sh.free ? '✦' : String(sh.need), thumb.x + thumb.w - 8.5, thumb.y + 6.5);
     var lineY = cy + cardH - 8;
     ctx.textAlign = 'left';
     ctx.fillStyle = unlocked ? theme.text : theme.textMuted;
     ctx.font = (cardW < 34 ? '500 8px sans-serif' : '500 9px sans-serif');
-    ctx.fillText(sh.name, cx + 4, lineY);
+    ctx.fillText(sh.free ? (park.freeName || sh.name) : sh.name, cx + 4, lineY);
     if (!unlocked) drawLockIcon(ctx, cx + cardW - 8, lineY, 8, theme.textMuted);
     ctx.textAlign = 'center';
     btns.push({ rect: rect, index: i, unlocked: unlocked });
   }
   ctx.restore();
-  return btns;
+  return result;
 }
 
 /** 贴纸墙：细格子画板 + 旁边形状图鉴（返回可点击的形状卡片） */
@@ -2566,7 +2741,7 @@ function drawWall(ctx, park, theme, now, colorOf) {
   // 已解锁的当前形状作为浅色目标直接铺在画板网格上，拼的时候逐格对照，不用回头看图鉴
   if (park.viewAlbum === -1 && grid && park.selectedShape !== undefined) {
     var target = parkLogic.currentShape(park);
-    if (target && parkLogic.shapeUnlocked(park, target)) {
+    if (target && !target.free && parkLogic.shapeUnlocked(park, target)) {
       ctx.save();
       ctx.globalAlpha = 0.42;
       drawShapeDots(ctx, target, { x: grid.x, y: grid.y, w: grid.w, h: grid.h },
@@ -2581,9 +2756,10 @@ function drawWall(ctx, park, theme, now, colorOf) {
       color: colorOf(b.colorId)
     }, theme, now, 260);
   });
-  var shapeBtns = (park.sample && park.sample.w && park.viewAlbum === -1)
-    ? drawShapeGuide(ctx, park, park.sample, theme, now, colorOf) : [];
-  return { shapes: shapeBtns };
+  var guide = (park.sample && park.sample.w && park.viewAlbum === -1)
+    ? drawShapeGuide(ctx, park, park.sample, theme, now, colorOf)
+    : { cards: [], nameButton: null };
+  return { shapes: guide.cards, nameButton: guide.nameButton };
 }
 
 function albumPageSize(field) {
@@ -2610,7 +2786,7 @@ function albumThumbRect(field, index, count) {
   };
 }
 
-function drawMiniShape(ctx, rect, placed, grid, theme, now, colorOf) {
+function drawMiniShape(ctx, rect, placed, grid, theme, now, colorOf, name) {
   var cols = (grid && grid.cols) || 10;
   var rows = (grid && grid.rows) || 12;
   var pad = 8;
@@ -2628,21 +2804,49 @@ function drawMiniShape(ctx, rect, placed, grid, theme, now, colorOf) {
     ctx.arc(ox + col * cell + cell / 2, oy + row * cell + cell / 2, Math.max(2, cell * 0.38), 0, Math.PI * 2);
     ctx.fill();
   });
+  var caption = (name ? (name + ' · ') : '') + (placed && placed.length ? placed.length : 0) + ' 格';
+  var capFit = fitText(ctx, caption, rect.w - 12, 10, 8, '500');
   ctx.fillStyle = theme.textMuted;
-  ctx.font = '500 10px sans-serif';
+  ctx.font = '500 ' + capFit.size + 'px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText((placed && placed.length ? placed.length : 0) + ' 格', rect.x + rect.w / 2, rect.y + rect.h - 10);
+  ctx.fillText(capFit.text, rect.x + rect.w / 2, rect.y + rect.h - 10);
 }
 
-/** 收藏册：缩略图点进去看拼好的形状 */
-function drawAlbum(ctx, park, theme, now, colorOf) {
+/** 收藏册缩略图上的小操作胶囊：隐藏 / 恢复 / 删除 */
+function drawAlbumTag(ctx, rect, label, theme, danger) {
+  var color = danger ? '#D8767A' : (theme.primaryDark || theme.primary);
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, rect.h / 2);
+  ctx.fill();
+  ctx.strokeStyle = hexAlpha(color, 0.65);
+  ctx.lineWidth = 1;
+  roundRect(ctx, rect.x + 0.5, rect.y + 0.5, rect.w - 1, rect.h - 1, rect.h / 2);
+  ctx.stroke();
+  var fit = fitText(ctx, label, rect.w - 8, 9, 8, '600');
+  ctx.fillStyle = color;
+  ctx.font = '600 ' + fit.size + 'px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(fit.text, rect.x + rect.w / 2, rect.y + rect.h / 2 + 0.5);
+  ctx.restore();
+}
+
+/** 收藏册：缩略图点进去看拼好的形状；opts={manage,hidden} 时提供隐藏/恢复/删除操作 */
+function drawAlbum(ctx, park, theme, now, colorOf, opts) {
   if (!park) return { thumbs: [] };
   var field = park.field;
-  var walls = park.walls || [];
+  var showHidden = !!(opts && opts.hidden);
+  var manage = !!(opts && opts.manage);
+  var entries = (park.walls || []).map(function (entry, index) {
+    return { entry: entry, index: index };
+  }).filter(function (row) {
+    return parkLogic.wallEntryHidden(row.entry) === showHidden;
+  });
   var thumbs = [];
   ctx.save();
-  if (!walls.length) {
+  if (!entries.length) {
     ctx.fillStyle = 'rgba(255,255,255,0.78)';
     roundRect(ctx, field.x + 16, field.y + 24, field.w - 32, 120, 18);
     ctx.fill();
@@ -2650,22 +2854,36 @@ function drawAlbum(ctx, park, theme, now, colorOf) {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = theme.text;
     ctx.font = '600 15px sans-serif';
-    ctx.fillText('还没有收藏', field.x + field.w / 2, field.y + 68);
+    ctx.fillText(showHidden ? '隐藏列表是空的' : '还没有收藏', field.x + field.w / 2, field.y + 68);
     ctx.fillStyle = theme.textMuted;
     ctx.font = '500 12px sans-serif';
-    ctx.fillText('拼好形状后，点收藏就会出现在这里', field.x + field.w / 2, field.y + 96);
+    ctx.fillText(showHidden ? '管理里可以把不好看的图鉴藏起来' : '拼好形状后，点收藏就会出现在这里',
+      field.x + field.w / 2, field.y + 96);
     ctx.restore();
-    return { thumbs: thumbs };
+    return { thumbs: thumbs, count: 0, page: 0, pageCount: 1 };
   }
   var pageSize = albumPageSize(field);
-  var pageCount = Math.max(1, Math.ceil(walls.length / pageSize));
+  var pageCount = Math.max(1, Math.ceil(entries.length / pageSize));
   var page = Math.max(0, Math.min(pageCount - 1, park.albumPage || 0));
   park.albumPage = page;
   var start = page * pageSize;
-  var shown = walls.slice(start, start + pageSize);
-  shown.forEach(function (item, i) {
+  var shown = entries.slice(start, start + pageSize);
+  shown.forEach(function (row, i) {
     var rect = albumThumbRect(field, i, shown.length);
-    thumbs.push({ rect: rect, index: start + i });
+    var thumb = { rect: rect, index: row.index };
+    if (manage) {
+      var hideRect = { x: rect.x + rect.w - 40, y: rect.y + 5, w: 34, h: 18 };
+      drawAlbumTag(ctx, hideRect, '隐藏', theme, false);
+      thumb.hideRect = hideRect;
+    } else if (showHidden) {
+      var delRect = { x: rect.x + rect.w - 40, y: rect.y + 5, w: 34, h: 18 };
+      var restoreRect = { x: delRect.x - 38, y: delRect.y, w: 34, h: 18 };
+      drawAlbumTag(ctx, restoreRect, '恢复', theme, false);
+      drawAlbumTag(ctx, delRect, '删除', theme, true);
+      thumb.restoreRect = restoreRect;
+      thumb.deleteRect = delRect;
+    }
+    thumbs.push(thumb);
     ctx.fillStyle = 'rgba(255,255,255,0.86)';
     roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 14);
     ctx.fill();
@@ -2673,10 +2891,11 @@ function drawAlbum(ctx, park, theme, now, colorOf) {
     ctx.lineWidth = 1.2;
     roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 14);
     ctx.stroke();
-    drawMiniShape(ctx, rect, item, park.grid, theme, now, colorOf);
+    drawMiniShape(ctx, rect, parkLogic.wallEntryPlaced(row.entry), park.grid, theme, now, colorOf,
+      parkLogic.wallEntryName(row.entry));
   });
   ctx.restore();
-  return { thumbs: thumbs, page: page, pageCount: pageCount };
+  return { thumbs: thumbs, count: entries.length, page: page, pageCount: pageCount };
 }
 
 /** 新手引导：超过 10 秒还没破第一颗泡泡时，圈住一颗泡泡告诉玩家「点它，同色全爆」 */
@@ -2899,35 +3118,38 @@ function drawRewardFx(ctx, width, height, theme, fx, now) {
       color: fx.colors[i % fx.colors.length]
     }, theme, now, 260);
   }
-  ctx.globalAlpha = Math.min(1, t / 0.16) * Math.min(1, (1 - t) / 0.16);
-  var cardW = Math.min(width * 0.82, 300);
-  var cardH = fx.hookOnly ? 62 : (fx.sub ? 84 : 66);
+  // 前 180ms 淡入、末尾 360ms 淡出，中间全程满不透明，避免「一闪而过看不清」
+  var fadeIn = Math.min(180, fx.duration * 0.12);
+  var fadeOut = Math.min(360, fx.duration * 0.22);
+  ctx.globalAlpha = Math.min(1, age / fadeIn) * Math.min(1, Math.max(0, (fx.duration - age) / fadeOut));
+  var cardW = Math.min(width * 0.84, 310);
+  var cardH = fx.hookOnly ? 72 : (fx.sub ? 84 : 66);
   var cardY = cy + 74;
   ctx.shadowColor = 'rgba(45,58,74,0.14)';
   ctx.shadowBlur = 20;
   ctx.shadowOffsetY = 6;
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.fillStyle = 'rgba(255,255,255,0.96)';
   roundRect(ctx, cx - cardW / 2, cardY, cardW, cardH, 20);
   ctx.fill();
   ctx.shadowColor = 'transparent';
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.strokeStyle = hexAlpha(theme.primary || '#5AA9E6', 0.36);
   ctx.lineWidth = 1.2;
   roundRect(ctx, cx - cardW / 2 + 0.6, cardY + 0.6, cardW - 1.2, cardH - 1.2, 20);
   ctx.stroke();
   ctx.beginPath();
   ctx.fillStyle = theme.star;
-  ctx.arc(cx, cardY + 15, 3.5, 0, Math.PI * 2);
+  ctx.arc(cx, cardY + 16, 3.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   if (fx.hookOnly) {
-    // 普通关：整屏只弹这一句带动下一关的话，读完自动开局，不叠第二层提示
-    var hookFit = fitText(ctx, fx.sub || '', cardW - 28, 14, 11, '700');
+    // 普通关：整屏只弹这一句带动下一关的话，停留足够读完再自动开局，不叠第二层提示
+    var hookFit = fitText(ctx, fx.sub || '', cardW - 28, 15, 11, '700');
     ctx.fillStyle = theme.primaryDark || theme.text;
     ctx.font = '700 ' + hookFit.size + 'px sans-serif';
-    ctx.fillText(hookFit.text, cx, cardY + 40);
+    ctx.fillText(hookFit.text, cx, cardY + 44);
   } else {
     ctx.fillStyle = theme.text;
     ctx.font = '700 22px sans-serif';
@@ -2956,9 +3178,11 @@ module.exports = {
   drawHud: drawHud,
   drawHint: drawHint,
   drawButton: drawButton,
+  drawWallAlbumNav: drawWallAlbumNav,
   drawQuote: drawQuote,
   drawModal: drawModal,
   drawHome: drawHome,
+  drawRankMascot: drawRankMascot,
   drawStages: drawStages,
   drawGuideOverlay: drawGuideOverlay,
   drawLeaderboard: drawLeaderboard,

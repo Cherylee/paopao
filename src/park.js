@@ -175,9 +175,10 @@ var HEART_ROWS = [
 ];
 
 /**
- * 贴纸墙形状图鉴：11 种 10×12 轮廓清晰的形象图案，与墙面格子一一对应。
+ * 泡泡图形状图鉴：11 种 10×12 轮廓清晰的形象图案 + 1 种「自由」随心创作，与墙面格子一一对应。
  * 'X' 主色、'o' 点缀色（都算贴纸）、'.' 为形状外区域（渲染时用对比底色）。
- * 留白多、轮廓分明，避免实心糊成一团；按所需贴纸数递增排列。
+ * 留白多、轮廓分明，避免实心糊成一团；按所需贴纸数递增排列，最后一张为无固定轮廓的自由拼。
+ * 所有形状（含自由拼）都按格消耗泡泡贴纸；自由拼只是不限轮廓、可贴完一张再继续贴下一张。
  */
 var SHAPE_DEFS = [
   { name: '火箭', rows: [
@@ -240,6 +241,12 @@ var SHAPE_DEFS = [
     '.XXXXXXXX.', '.XXoXXoXX.', '.XXXXXXXX.',
     '..XXXXXX..', '...XXXX...', '..XXXXXX..',
     '.XXXXXXXX.', '.XXXXXXXX.', '..XXXXXX..'
+  ] },
+  { name: '自由', free: true, rows: [
+    '..........', '..........', '..........',
+    '..........', '..........', '..........',
+    '..........', '..........', '..........',
+    '..........', '..........', '..........'
   ] }
 ];
 
@@ -258,10 +265,16 @@ function rowsToCells(rows) {
 var SHAPES = SHAPE_DEFS.map(function (def, index) {
   var cells = rowsToCells(def.rows);
   return {
-    index: index, name: def.name, rows: def.rows, cols: def.rows[0].length,
+    index: index, name: def.name, free: !!def.free, rows: def.rows, cols: def.rows[0].length,
     cells: cells, need: cells.length, bounds: cellsBounds(def.rows, cells)
   };
 });
+
+/** 自由拼：无固定轮廓，收藏后仍可选中继续创作新的一幅；贴纸照常按格消耗 */
+function isFreeShape(park) {
+  var cur = currentShape(park);
+  return !!(cur && cur.free);
+}
 
 /** 图案实际占用的行列范围，缩略图按此裁切以放大细节 */
 function cellsBounds(rows, cells) {
@@ -424,10 +437,19 @@ function createWall(field, record, config) {
     max: max,
     colors: ((config && config.colors) || []).map(function (c) { return c.id; }),
     paintColor: (record && record.paintColor) || 'blue',
-    walls: ((record && record.walls) || []).map(function (page) { return (page || []).slice(); }),
+    freeName: (record && typeof record.freeName === 'string' && record.freeName) ? record.freeName.slice(0, 4) : '自由拼',
+    walls: ((record && record.walls) || []).map(function (entry) {
+      return {
+        name: (!Array.isArray(entry) && entry && typeof entry.name === 'string') ? entry.name.slice(0, 4) : '',
+        hidden: !Array.isArray(entry) && entry && !!entry.hidden,
+        placed: (Array.isArray(entry) ? entry : (entry && entry.placed) || []).slice()
+      };
+    }),
     viewAlbum: -1,
     albumPage: 0,
-    selectedShape: 0,
+    selectedShape: (record && typeof record.selectedShape === 'number'
+      && record.selectedShape >= 0 && record.selectedShape < SHAPES.length)
+      ? record.selectedShape : 0,
     board: layout.board,
     palette: layout.palette,
     sample: layout.sample,
@@ -435,16 +457,45 @@ function createWall(field, record, config) {
     stroke: null
   };
   if (park.colors.indexOf(park.paintColor) < 0) park.paintColor = park.colors[0] || 'blue';
-  for (var si = 0; si < SHAPES.length; si++) {
-    if (shapeUnlocked(park, SHAPES[si])) { park.selectedShape = si; break; }
+  if (park.selectedShape < 0 || park.selectedShape >= SHAPES.length || !shapeUnlocked(park, SHAPES[park.selectedShape])) {
+    for (var si = 0; si < SHAPES.length; si++) {
+      if (shapeUnlocked(park, SHAPES[si])) { park.selectedShape = si; break; }
+    }
   }
   snapWall(park);
-  park.walls = park.walls.map(function (page) {
-    var view = { grid: park.grid, placed: (page || []).slice() };
+  park.walls = park.walls.map(function (entry) {
+    var view = { grid: park.grid, placed: (entry.placed || []).slice() };
     snapWall(view);
-    return view.placed;
+    return { name: entry.name || '', hidden: !!entry.hidden, placed: view.placed };
   });
   return park;
+}
+
+/** 收藏册条目兼容：旧存档为泡泡数组，新存档为 { name, hidden, placed } */
+function wallEntryName(entry) {
+  if (!entry || Array.isArray(entry)) return '';
+  return entry.name || '';
+}
+
+function wallEntryHidden(entry) {
+  return !!entry && !Array.isArray(entry) && !!entry.hidden;
+}
+
+function setWallEntryHidden(park, index, hidden) {
+  if (!park || !park.walls || index < 0 || index >= park.walls.length) return false;
+  park.walls[index].hidden = !!hidden;
+  return true;
+}
+
+function deleteWallEntry(park, index) {
+  if (!park || !park.walls || index < 0 || index >= park.walls.length) return false;
+  park.walls.splice(index, 1);
+  return true;
+}
+
+function wallEntryPlaced(entry) {
+  if (!entry) return [];
+  return Array.isArray(entry) ? entry : (entry.placed || []);
 }
 
 function parkTimeLeft(park, now) {
@@ -732,11 +783,23 @@ function clearWall(park) {
 function archiveWall(park) {
   if (!park || park.kind !== 'wall' || park.viewAlbum !== -1 || !park.placed.length) return false;
   park.walls = park.walls || [];
-  if (park.walls.length >= 20) park.walls.shift();
-  park.walls.push(park.placed.map(function (item) {
-    return { x: item.x, y: item.y, r: item.r, colorId: item.colorId, col: item.col, row: item.row };
-  }));
-  park.stickers += park.placed.length;
+  if (park.walls.length >= 20) {
+    // 满册时优先替换最早一张未隐藏作品，避免误挤掉玩家特意藏起来的图鉴
+    var replaceIdx = -1;
+    for (var wi = 0; wi < park.walls.length; wi++) {
+      if (!wallEntryHidden(park.walls[wi])) { replaceIdx = wi; break; }
+    }
+    park.walls.splice(replaceIdx >= 0 ? replaceIdx : 0, 1);
+  }
+  var cur = currentShape(park);
+  park.walls.push({
+    name: (cur && cur.free) ? (park.freeName || '自由拼') : (cur ? cur.name : '我的作品'),
+    hidden: false,
+    placed: park.placed.map(function (item) {
+      return { x: item.x, y: item.y, r: item.r, colorId: item.colorId, col: item.col, row: item.row };
+    })
+  });
+  // 贴纸一旦贴上画板即消耗：收藏只保存作品，不返还贴纸，避免一份贴纸无限套娃
   park.placed = [];
   park.viewAlbum = -2;
   return true;
@@ -754,6 +817,12 @@ module.exports = {
   SHAPES: SHAPES,
   shapeUnlocked: shapeUnlocked,
   currentShape: currentShape,
+  isFreeShape: isFreeShape,
+  wallEntryName: wallEntryName,
+  wallEntryHidden: wallEntryHidden,
+  setWallEntryHidden: setWallEntryHidden,
+  deleteWallEntry: deleteWallEntry,
+  wallEntryPlaced: wallEntryPlaced,
   snapWall: snapWall,
   parkTimeLeft: parkTimeLeft,
   updatePark: updatePark,

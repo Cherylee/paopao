@@ -109,4 +109,42 @@ assert.strictEqual(cloud.init(plat4, cfg2), true);
 cloud.bootstrap(local, function () { throw new Error('离线时不应覆盖本地'); });
 ok('断网时静默降级，本地存档不受影响');
 
+// 8) 泡泡图鉴与收藏册字段随整份存档同步上云、换设备回读
+var wallRecord = logic.createRecord();
+wallRecord.updatedAt = 20000;
+wallRecord.stickers = 3;
+wallRecord.freeName = '星月';
+wallRecord.selectedShape = 11;
+wallRecord.paintColor = 'red';
+wallRecord.wall = [{ x: 40, y: 80, r: 16, colorId: 'blue', col: 1, row: 2 }];
+wallRecord.walls = [
+  { name: '星月', hidden: false, placed: [{ x: 40, y: 80, r: 16, colorId: 'blue', col: 1, row: 2 }] },
+  { name: '小星星', hidden: true, placed: [{ x: 60, y: 80, r: 16, colorId: 'red', col: 2, row: 2 }] }
+];
+var uploaded = null;
+var plat5 = {
+  cloudInit: function () { return true; },
+  cloudLoad: function (col, cb) { cb(null, uploaded); },
+  cloudSave: function (col, data, cb) { uploaded = data; cb(null); }
+};
+assert.strictEqual(cloud.init(plat5, cfg2), true);
+cloud.bootstrap(wallRecord, function () { throw new Error('云端为空不应回调覆盖'); });
+cloud.flush(wallRecord); // 跳过节流，立即上传
+assert.ok(uploaded, '图鉴存档已上传云端');
+assert.strictEqual(uploaded.freeName, '星月', '自由拼名称上云');
+assert.strictEqual(uploaded.selectedShape, 11, '当前图鉴选择上云');
+assert.strictEqual(uploaded.stickers, 3, '贴纸数量上云');
+assert.strictEqual(uploaded.wall.length, 1, '当前画板上云');
+assert.strictEqual(uploaded.walls.length, 2, '收藏册上云');
+assert.strictEqual(uploaded.walls[1].hidden, true, '隐藏状态上云');
+var restored = null;
+cloud.bootstrap(logic.createRecord(), function (merged) { restored = merged; });
+assert.ok(restored, '云端较新时覆盖本地');
+assert.strictEqual(restored.freeName, '星月', '自由拼名称从云恢复');
+assert.strictEqual(restored.selectedShape, 11, '当前图鉴从云恢复');
+assert.strictEqual(restored.walls[0].name, '星月', '收藏作品名从云恢复');
+assert.strictEqual(restored.walls[1].hidden, true, '隐藏状态从云恢复');
+assert.strictEqual(restored.walls[0].placed.length, 1, '收藏作品内容从云恢复');
+ok('泡泡图鉴与收藏册（画板/作品/名称/隐藏/贴纸）全量随云存档同步');
+
 console.log('\n云存档测试全部通过（' + pass + ' 项）');

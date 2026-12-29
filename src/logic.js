@@ -1,5 +1,5 @@
 /**
- * 纯逻辑层：泡泡物理 + 闯关规则引擎（16 种独特玩法）+ 解压关 + 等级=通关数。
+ * 纯逻辑层：泡泡物理 + 闯关规则引擎（25 种独特玩法）+ 解压关 + 等级=通关数。
  * 不依赖平台 API，可在 Node 里直接跑测试。
  */
 
@@ -464,7 +464,9 @@ function seasonCheck(record, config, now) {
   }
   if (seen >= cur) return { reset: false, month: cur };
   var prev = prevMonthKey(cur);
-  var total = (config && config.endgame && config.endgame.totalLevels) || 60;
+  var eg = (config && config.endgame) || {};
+  // 无限关卡：当月通关满一章（chapterSize）才次月重置；封顶模式沿用 totalLevels
+  var total = eg.totalLevels > 0 ? eg.totalLevels : (eg.chapterSize || 60);
   var passed = record.clearedMonth === prev && Math.round(Number(record.cleared) || 0) >= total;
   record.seasonMonth = cur;
   if (!passed) return { reset: false, month: cur };
@@ -555,13 +557,13 @@ function homeStatus(record, config, now) {
   var chapter = chapterInfo(r.cleared || 0, config);
   var rebirth = rebirthCount(r.cleared || 0, config);
   var wallLine = wallCount > 0
-    ? ('墙上还有 ' + wallCount + ' 张，形状还没拼完')
+    ? ('画板已贴 ' + wallCount + ' 张，还没拼完')
     : (albumCount > 0
-      ? ('墙上是空的，收藏册里有 ' + albumCount + ' 个形状')
-      : '还没有形状，领了泡泡贴纸就能开始拼');
+      ? ('画板是空的，收藏册里有 ' + albumCount + ' 幅作品')
+      : '还没有作品，领了泡泡贴纸就能开拼');
   var stickerLine = stickers > 0
     ? ('手头还有 ' + stickers + ' 张泡泡贴纸')
-    : (canClaim ? '先领今日泡泡贴纸，再去拼形状' : '闯关点开礼物泡泡，还能再收集');
+    : (canClaim ? '先领今日泡泡贴纸，再去泡泡图鉴' : '闯关点开礼物泡泡，还能再收集');
   return {
     canClaim: canClaim,
     reward: reward,
@@ -633,12 +635,22 @@ function normalizeRecord(raw) {
   var wall = normalizeWallItems(r.wall, 120);
   var walls = [];
   if (Array.isArray(r.walls)) {
-    r.walls.slice(0, 20).forEach(function (page) {
-      var items = normalizeWallItems(page, 120);
-      if (items.length) walls.push(items);
+    r.walls.slice(0, 20).forEach(function (entry) {
+      // 兼容旧存档：旧版直接存泡泡数组，新版存 { name, placed }
+      var items = normalizeWallItems(Array.isArray(entry) ? entry : (entry && entry.placed), 120);
+      if (items.length) walls.push({
+        name: (!Array.isArray(entry) && entry && typeof entry.name === 'string')
+          ? entry.name.replace(/\s+/g, '').slice(0, 4) : '',
+        hidden: !Array.isArray(entry) && entry && !!entry.hidden,
+        placed: items
+      });
     });
   }
   var paintColor = typeof r.paintColor === 'string' && r.paintColor ? r.paintColor : 'blue';
+  var freeName = typeof r.freeName === 'string' && r.freeName.replace(/\s+/g, '')
+    ? r.freeName.replace(/\s+/g, '').slice(0, 4) : '自由拼';
+  var selectedShape = r.selectedShape !== null && r.selectedShape !== undefined && isFinite(Number(r.selectedShape))
+    ? Math.max(0, Math.floor(Number(r.selectedShape))) : 0;
   var dailyDate = typeof r.dailyDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.dailyDate) ? r.dailyDate : '';
   var dailyStreak = Math.max(0, Math.floor(Number(r.dailyStreak) || 0));
   // 星级存档：{ level: 1~3 } 映射，兼容缺失
@@ -659,6 +671,8 @@ function normalizeRecord(raw) {
     wall: wall,
     walls: walls,
     paintColor: paintColor,
+    freeName: freeName,
+    selectedShape: selectedShape,
     dailyDate: dailyDate,
     dailyStreak: dailyStreak,
     feltBigCombo: !!r.feltBigCombo,
@@ -1031,6 +1045,26 @@ function describeStage(config, stage) {
       return '按' + (p.colors || []).map(function (c) { return colorShort(c.color); }).join('→') + '依次凑满，当前颜色会多一些，这关只爆挨着的同色';
     case 'bombBig':
       return '制造' + p.times + '次大连爆，一次至少' + p.minSize + '个，' + colorName(config, p.bomb) + '炸弹不能碰';
+    case 'focusColor':
+      return '戳' + colorName(config, p.color) + '凑满' + p.count + '个，戳到别的颜色进度清零';
+    case 'tinyBubble':
+      return '只戳小小的' + colorName(config, p.color) + '，大了点了也不算，凑满' + p.count + '个';
+    case 'pairChain':
+      return '同一颜色连续两次连爆（每次至少' + p.minChain + '个）记1对，凑齐' + p.pairs + '对';
+    case 'chainScore':
+      return '连爆积分达到' + p.target + '分，每次连爆（至少' + p.minChain + '个）按个数计分';
+    case 'shuffleBomb': {
+      var bombNames = (p.bombColors || []).map(function (c) { return colorName(config, c); }).join('和');
+      return '炸弹颜色每' + (p.swapEvery || 10) + '秒在' + bombNames + '之间轮换，一次至少' + (p.minPop || 1) + '个，凑满' + p.count + '个';
+    }
+    case 'ninjaHold':
+      return '坚持' + p.duration + '秒忍住不戳，最多只能戳破' + p.tolerance + '颗';
+    case 'lockColor':
+      return '第一击锁定本关颜色，一次至少' + (p.minPop || 1) + '个，凑满' + p.count + '个';
+    case 'frenzy':
+      return '泡泡下落加倍，限时戳满' + p.count + '个';
+    case 'overtime':
+      return '初始' + p.time + '秒，每次连爆至少' + p.minChain + '个加' + (p.bonus || 4) + '秒，戳满' + p.count + '个';
     default:
       return stage.brief || '';
   }
@@ -1063,6 +1097,7 @@ function scaleParams(params, loop, scale) {
   var ts = scale.timeStep || 3;
   var tf = scale.timeFloor || 30;
   if (typeof p.count === 'number') p.count += cs * loop;
+  if (typeof p.target === 'number') p.target += cs * loop;
   if (Array.isArray(p.colors)) p.colors.forEach(function (c) { c.count += cs * loop; });
   if (typeof p.times === 'number') p.times += cs * loop;
   if (typeof p.time === 'number') p.time = Math.max(tf, p.time - ts * loop);
@@ -1441,6 +1476,184 @@ function buildRule(stage, config, now) {
         }
       };
     }
+    // 17. 专注单色：戳错颜色进度清零
+    case 'focusColor': {
+      var focusGot = 0;
+      return {
+        mainColor: p.color, timeLimit: timeLimit, isRelax: false,
+        hint: '戳错颜色会清零 · 稳住手',
+        beforePop: null, onTap: null,
+        onPop: function (r) { if (r.colorId === p.color) focusGot += r.count; else focusGot = 0; },
+        checkWin: function () { return focusGot >= p.count; },
+        checkFail: function () { return false; },
+        hud: function () {
+          return { target: colorName(config, p.color) + ' ×' + p.count + ' · 戳错清零', progress: focusGot + '/' + p.count, ratio: Math.min(1, focusGot / p.count), chips: [{ colorId: p.color }] };
+        }
+      };
+    }
+    // 18. 只戳小泡：目标色里只有够小的才计数（与「只戳大泡」反向）
+    case 'tinyBubble': {
+      var tinyGot = 0;
+      var tappedTiny = false;
+      return {
+        mainColor: p.color, timeLimit: timeLimit, isRelax: false, localPop: true,
+        hint: '只戳小小的 · 大的点了也不算',
+        beforePop: function (bubble) {
+          if (bubble.colorId === p.color && bubble.r >= p.maxR) return 'ignore';
+          tappedTiny = bubble.colorId === p.color && bubble.r < p.maxR;
+          return null;
+        },
+        onTap: null,
+        onPop: function (r) {
+          if (!tappedTiny || r.colorId !== p.color) return;
+          (r.bubbles || []).forEach(function (b) {
+            if (b && b.r < p.maxR) tinyGot++;
+          });
+        },
+        checkWin: function () { return tinyGot >= p.count; },
+        checkFail: function () { return false; },
+        hud: function () {
+          return { target: '小' + colorName(config, p.color) + ' ×' + p.count + ' · 大的不算', progress: tinyGot + '/' + p.count, ratio: Math.min(1, tinyGot / p.count), chips: [{ colorId: p.color }] };
+        }
+      };
+    }
+    // 19. 成对连爆：同一颜色连续两次达标连爆才记 1 对；小连爆打断
+    case 'pairChain': {
+      var pairs = 0;
+      var lastChain = null;
+      return {
+        mainColor: null, timeLimit: timeLimit, isRelax: false,
+        hint: '同一颜色连着爆两次才成对 · 中断重来',
+        beforePop: null, onTap: null,
+        onPop: function (r) {
+          if (r.count >= p.minChain) {
+            if (lastChain === r.colorId) pairs++;
+            lastChain = r.colorId;
+          } else {
+            lastChain = null;
+          }
+        },
+        checkWin: function () { return pairs >= p.pairs; },
+        checkFail: function () { return false; },
+        hud: function () {
+          return { target: '成对连爆 ' + p.pairs + ' 对(每次≥' + p.minChain + ')', progress: pairs + '/' + p.pairs, ratio: Math.min(1, pairs / p.pairs) };
+        }
+      };
+    }
+    // 20. 连爆积分赛：只有达标连爆按个数计分，累计到 target
+    case 'chainScore': {
+      var chainPts = 0;
+      return {
+        mainColor: null, timeLimit: timeLimit, isRelax: false,
+        hint: '落单不计分 · 连爆越多分越高',
+        beforePop: null, onTap: null,
+        onPop: function (r) { if (r.count >= p.minChain) chainPts += r.count; },
+        checkWin: function () { return chainPts >= p.target; },
+        checkFail: function () { return false; },
+        hud: function () {
+          return { target: '连爆积分 ' + p.target + ' 分(每次≥' + p.minChain + ')', progress: chainPts + '/' + p.target, ratio: Math.min(1, chainPts / p.target) };
+        }
+      };
+    }
+    // 21. 变色炸弹：炸弹颜色按时间轮换，看清当前颜色再戳
+    case 'shuffleBomb': {
+      var bombBase = now;
+      var bombList = p.bombColors || [p.bomb || 'purple'];
+      var swapMs = Math.max(3000, (p.swapEvery || 10) * 1000);
+      function curBomb(t) {
+        var el = Math.max(0, (typeof t === 'number' ? t : bombBase) - bombBase);
+        return bombList[Math.floor(el / swapMs) % bombList.length];
+      }
+      var shufGot = 0;
+      var shufMinPop = p.minPop || 1;
+      var shufMain = (config.colors[0] && config.colors[0].id) || 'red';
+      if (bombList.indexOf(shufMain) >= 0) shufMain = (config.colors[1] && config.colors[1].id) || 'yellow';
+      return {
+        mainColor: shufMain, timeLimit: timeLimit, isRelax: false,
+        hint: '炸弹颜色会轮换 · 看清再戳',
+        beforePop: function (bubble, t) { if (bubble.colorId === curBomb(t)) return 'fail'; return null; },
+        onTap: null,
+        onPop: function (r) { if (r.count >= shufMinPop) shufGot += r.count; },
+        checkWin: function () { return shufGot >= p.count; },
+        checkFail: function () { return false; },
+        hud: function (game, t) {
+          return { target: '戳破 ' + p.count + ' · 一次≥' + shufMinPop + ' · 炸弹每' + Math.round(swapMs / 1000) + 's轮换', progress: shufGot + '/' + p.count, ratio: Math.min(1, shufGot / p.count), chips: [{ colorId: curBomb(t), bomb: true }] };
+        }
+      };
+    }
+    // 22. 忍住不戳：反向玩法，坚持 duration 秒不戳，超容忍失败
+    case 'ninjaHold': {
+      var holdStart = now;
+      var holdPopped = 0;
+      return {
+        mainColor: null, timeLimit: p.duration * 1000, isRelax: false,
+        hint: '忍住不戳 · 手痒就输了',
+        beforePop: null, onTap: null,
+        onPop: function (r) { holdPopped += r.count; },
+        checkWin: function (game, t) { return t - holdStart >= p.duration * 1000; },
+        checkFail: function () { return holdPopped > p.tolerance; },
+        revive: function () { holdPopped = 0; },
+        hud: function (game, t) {
+          var held = Math.min(p.duration, (t - holdStart) / 1000);
+          return { target: '忍住不戳 ' + p.duration + 's · 最多戳' + p.tolerance + '颗', progress: Math.round(held) + 's · 已戳' + holdPopped, ratio: held / p.duration };
+        }
+      };
+    }
+    // 23. 首击定色：第一击锁定本关目标色，随机开局
+    case 'lockColor': {
+      var locked = null;
+      var lockGot = 0;
+      var lockMinPop = p.minPop || 1;
+      return {
+        mainColor: null, timeLimit: timeLimit, isRelax: false,
+        hint: '第一击锁定本关颜色',
+        beforePop: null, onTap: null,
+        onPop: function (r) {
+          if (!locked) locked = r.colorId;
+          if (r.colorId === locked && r.count >= lockMinPop) lockGot += r.count;
+        },
+        checkWin: function () { return !!locked && lockGot >= p.count; },
+        checkFail: function () { return false; },
+        hud: function () {
+          if (!locked) return { target: '先戳一颗，锁定本关颜色', progress: '未锁定', ratio: 0 };
+          return { target: '已锁定 ' + colorName(config, locked) + ' ×' + p.count + ' · 一次≥' + lockMinPop, progress: lockGot + '/' + p.count, ratio: Math.min(1, lockGot / p.count), chips: [{ colorId: locked }] };
+        }
+      };
+    }
+    // 24. 泡泡狂欢：泡泡生成加倍，限时冲数量
+    case 'frenzy': {
+      var frenzyDone = 0;
+      return {
+        mainColor: null, timeLimit: timeLimit, isRelax: false, speed: p.speed || 1.6,
+        hint: '泡泡下落加速 · 快戳',
+        beforePop: null, onTap: null,
+        onPop: function (r) { frenzyDone += r.count; },
+        checkWin: function () { return frenzyDone >= p.count; },
+        checkFail: function () { return false; },
+        hud: function () {
+          return { target: '戳破 ' + p.count + ' 个 · 泡泡加倍', progress: frenzyDone + '/' + p.count, ratio: Math.min(1, frenzyDone / p.count) };
+        }
+      };
+    }
+    // 25. 加时冲刺：初始时限短，达标连爆续时间
+    case 'overtime': {
+      var otDone = 0;
+      var otApi = {
+        mainColor: null, timeLimit: timeLimit, isRelax: false,
+        hint: '连爆续时 · 手快有手慢无',
+        beforePop: null, onTap: null,
+        onPop: function (r) {
+          if (r.count >= p.minChain) otApi.timeLimit += (p.bonus || 4) * 1000;
+          otDone += r.count;
+        },
+        checkWin: function () { return otDone >= p.count; },
+        checkFail: function () { return false; },
+        hud: function () {
+          return { target: '戳破 ' + p.count + ' · 连爆≥' + p.minChain + '加' + (p.bonus || 4) + 's', progress: otDone + '/' + p.count, ratio: Math.min(1, otDone / p.count) };
+        }
+      };
+      return otApi;
+    }
     default:
       return noop;
   }
@@ -1467,7 +1680,7 @@ function createStage(config, cleared, field, rng, now, isRelax) {
   } else {
     stage = stageDef(config, cleared);
     rule = buildRule(stage, config, now);
-    game = createGame(config, field, rng, now, { speed: 1, mainColor: rule.mainColor });
+    game = createGame(config, field, rng, now, { speed: rule.speed || 1, mainColor: rule.mainColor });
     if (rule.noRespawn) game.noRespawn = true;
   }
   return { stage: stage, rule: rule, game: game, startedAt: now, status: 'playing' };
