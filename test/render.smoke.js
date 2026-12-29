@@ -67,10 +67,14 @@ sizes.forEach(function (sz) {
     dailyLabel: '今日好礼 ›', dailyReady: false
   }, 47, menu);
   if (!dailyHud.dailyButton) throw new Error('闯关 HUD 缺少今日入口 ' + w);
-  if (!(dailyHud.dailyButton.x >= dailyHud.levelButton.x + dailyHud.levelButton.w + 4)) {
-    throw new Error('今日入口未放在关卡后面 ' + w);
+  if (!(dailyHud.dailyButton.y + dailyHud.dailyButton.h <= dailyHud.levelButton.y)) {
+    throw new Error('今日入口应在关卡按钮上方一行 ' + w);
   }
-  if (dailyHud.dailyButton.y !== dailyHud.levelButton.y) throw new Error('今日入口未与关卡同一行 ' + w);
+  if (!(dailyHud.dailyButton.x + dailyHud.dailyButton.w <= menu.left)) {
+    throw new Error('今日入口未避开系统胶囊 ' + w);
+  }
+  var stageLayout = render.hudLayout(w, 47, menu, 'stage');
+  if (dailyHud.levelButton.w < w - stageLayout.pad * 2 - 24) throw new Error('关卡按钮未占满融合卡宽度 ' + w);
   if (dailyHud.dailyButton.w < 90) throw new Error('今日入口过窄，文案放不下 ' + w);
   render.drawHud(ctx, w, theme, {
     mode: 'stage', level: 17, stageName: '色彩入门', target: '珊瑚红 ×67', progress: '0/67', ratio: 0, timeLeft: 19,
@@ -81,12 +85,12 @@ sizes.forEach(function (sz) {
   ok('解压 HUD ' + w + 'x' + h);
   render.drawHud(ctx, w, theme, { mode: 'park', parkName: '吹泡泡', parkHint: '按住吹大，松手飞走', timeLeft: 18, ratio: 0.3 }, 20);
   var wallHud = render.drawHud(ctx, w, theme, { mode: 'wall', stickers: 2, skinName: '晨曦海蓝' }, 47, menu);
-  if (!wallHud.backButton) throw new Error('贴纸墙缺少返回按钮 ' + w);
-  if (!(wallHud.backButton.x + wallHud.backButton.w <= menu.left)) throw new Error('贴纸墙返回未避开胶囊 ' + w);
-  if (wallHud.skinButton && wallHud.backButton.x < wallHud.skinButton.x + wallHud.skinButton.w + 4) {
-    throw new Error('贴纸墙返回与皮肤按钮重叠 ' + w);
+  if (wallHud.backButton) throw new Error('贴纸墙顶部不应重复显示返回按钮 ' + w);
+  if (wallHud.skinButton && wallHud.skinButton.x + wallHud.skinButton.w > menu.left) {
+    throw new Error('贴纸墙皮肤按钮超出右边界 ' + w);
   }
   if (wallHud.playButton) throw new Error('贴纸墙不应出现闯关入口 ' + w);
+  assert.ok(wallHud.skinButton && wallHud.skinButton.x >= wallHud.levelButton.x + wallHud.levelButton.w, '贴纸墙皮肤入口紧跟关卡按钮 ' + w);
   render.drawBlowPark(ctx, { bubbles: [{ x: 80, y: 200, r: 22, colorId: 'blue' }], holding: true, holdX: 100, holdY: 300, growR: 28 }, theme, 1000, function (id) { return config.colors[0]; });
   render.drawBurstPark(ctx, { cx: 160, cy: 320, minR: 28, maxR: 92, r: 70, holding: true, shake: 0.8, colorIndex: 0, popping: null }, theme, 1000, function () { return config.colors[4]; });
   render.drawPopPark(ctx, { bubbles: [{ x: 80, y: 240, r: 22, colorId: 'green' }] }, theme, 1000, function () { return config.colors[3]; });
@@ -105,17 +109,23 @@ sizes.forEach(function (sz) {
   var albumDraw = render.drawAlbum(ctx, { field: { x: 0, y: 180, w: w, h: 280 }, grid: { cols: 10, rows: 12 }, albumPage: 1, walls: albumWalls }, theme, 1000, function () { return config.colors[1]; });
   if (!(albumDraw.pageCount >= 2)) throw new Error('收藏册分页无效 ' + w);
   if (albumDraw.thumbs.some(function (thumb) { return thumb.rect.h < 70; })) throw new Error('收藏册缩略图过小 ' + w);
-  render.drawRewardFx(ctx, w, h, theme, { born: 1000, duration: 1400, title: '通关！', sub: '新主题 · 森林薄荷', colors: config.colors }, 1400);
+  render.drawRewardFx(ctx, w, h, theme, { born: 1000, duration: 1100, title: '通关！', sub: '新主题 · 森林薄荷', colors: config.colors }, 1400);
+  render.drawRewardFx(ctx, w, h, theme, { born: 1000, duration: 1100, hookOnly: true, sub: '下一关双色同时凑，脑子手一起动！', colors: config.colors }, 1200);
   ok('乐园与奖励演出 ' + w + 'x' + h);
   var endlessHudBtns = render.drawHud(ctx, w, theme, endlessHud, 20);
   assert.ok(endlessHudBtns.playButton && endlessHudBtns.playButton.w >= 56, '无尽 HUD 有闯关入口 ' + w);
+  assert.ok(endlessHudBtns.homeButton, '无尽 HUD 有返回按钮 ' + w);
+  assert.ok(endlessHudBtns.rankButton, '无尽 HUD 有无尽榜入口 ' + w);
   assert.ok(!endlessHudBtns.backButton, '无尽 HUD 不显示贴纸墙返回 ' + w);
-  if (endlessHudBtns.skinButton && endlessHudBtns.playButton.x < endlessHudBtns.skinButton.x + endlessHudBtns.skinButton.w + 4) {
-    throw new Error('无尽 HUD 闯关入口与皮肤按钮重叠 ' + w);
-  }
+  assert.ok(!endlessHudBtns.skinButton, '无尽 HUD 不显示皮肤入口 ' + w);
+  assert.ok(endlessHudBtns.playButton.x > endlessHudBtns.levelButton.x + endlessHudBtns.levelButton.w, '无尽 HUD 闯关按钮紧跟关卡按钮 ' + w);
+  assert.ok(endlessHudBtns.rankButton.x > endlessHudBtns.playButton.x + endlessHudBtns.playButton.w, '无尽 HUD 无尽榜按钮紧跟闯关按钮 ' + w);
+  assert.ok(endlessHudBtns.rankButton.x + endlessHudBtns.rankButton.w <= w - 16, '无尽 HUD 按钮组不越界 ' + w);
+  assert.ok(endlessHudBtns.homeButton.y + endlessHudBtns.homeButton.h <= endlessHudBtns.levelButton.y, '无尽返回按钮在胶囊行 ' + w);
   ok('无尽 HUD ' + w + 'x' + h);
 
   render.drawHint(ctx, w, h, theme, 0);
+  render.drawHint(ctx, w, h, theme, 0, '等红泡攒够一次连爆再戳', true, 1200, 3);
   render.drawQuote(ctx, w, h, theme, { text: '加油', born: 1000, duration: 2800 }, 1200);
   ok('提示与弹句 ' + w + 'x' + h);
 
@@ -163,8 +173,21 @@ sizes.forEach(function (sz) {
   });
   ok('泡泡外形 ' + w + 'x' + h);
 
-  // 好友排行榜面板（无开放数据域时降级预览）
-  render.drawLeaderboard(ctx, w, h, theme, { myScore: 320, myRank: 3, canvas: null, loading: false, failed: true }, 20, 0, null);
+  // 泡泡排行榜面板：好友榜降级预览 + 全国榜真实行
+  var lbFriend = render.drawLeaderboard(ctx, w, h, theme, { score: 320, rankName: '白银泡', tab: 'friend', canvas: null }, 20, 0, null);
+  assert.ok(lbFriend.closeButton && lbFriend.tabs.national, '好友榜有关闭与页签');
+  assert.ok(!lbFriend.tabs.endless, '首页排行榜不出现无尽榜页签');
+  var lbNat = render.drawLeaderboard(ctx, w, h, theme, {
+    score: 320, rankName: '白银泡', tab: 'national', nationalStatus: 'done',
+    nationalRows: [{ nickname: '泡泡小王子', score: 3820 }, { nickname: '我', score: 320, isSelf: true }]
+  }, 20, 0, null);
+  assert.ok(lbNat.backButton && lbNat.tabs.friend, '全国榜有返回与页签');
+  assert.ok(!lbNat.tabs.endless, '首页全国榜也不出现无尽榜页签');
+  var lbEndless = render.drawLeaderboard(ctx, w, h, theme, {
+    onlyEndless: true, endlessBest: 1280, endlessStatus: 'done',
+    endlessRows: [{ nickname: '连爆达人', score: 9800 }, { nickname: '我', score: 1280, isSelf: true }]
+  }, 20, 0, null);
+  assert.ok(lbEndless.backButton && !lbEndless.tabs.friend && !lbEndless.tabs.national && !lbEndless.tabs.endless, '无尽榜是无尽界面专属单榜，不带页签');
   ok('排行榜面板 ' + w + 'x' + h);
 
   var homeOpen = render.drawHome(ctx, w, h, theme, {
@@ -190,13 +213,26 @@ sizes.forEach(function (sz) {
   if (homeDone.buttons.some(function (b) { return b.action === 'home-claim'; })) {
     throw new Error('已领取后仍显示领取按钮 ' + w);
   }
+  if (homeDone.buttons.some(function (b) { return b.action === 'home-endless'; })) {
+    throw new Error('未解锁无尽时首页不应出现无尽入口 ' + w);
+  }
+  var homeEndless = render.drawHome(ctx, w, h, theme, {
+    canClaim: false, dailyLine: '今日泡泡贴纸已领', wallLine: '墙上还有 1 张', stickerLine: '手头还有 13 张泡泡贴纸',
+    endlessOn: true, endlessBest: 1280, endlessLine: '连爆分 1280 · 无限戳不限时',
+    stageLine: '下一关 · 第 13 关', stageName: '只戳大泡', playLabel: '开始闯关'
+  }, 47, 0, menu);
+  var homeEnd = homeEndless.buttons.filter(function (b) { return b.action === 'home-endless'; })[0];
+  if (!homeEnd) throw new Error('解锁无尽后首页缺少无尽入口 ' + w);
+  if (homeEnd.rect.y + homeEnd.rect.h > h) throw new Error('首页无尽入口超出屏幕 ' + w);
+  var homeWall2 = homeEndless.buttons.filter(function (b) { return b.action === 'home-wall'; })[0];
+  if (homeEnd.rect.y < homeWall2.rect.y + homeWall2.rect.h) throw new Error('首页无尽行与贴纸墙行重叠 ' + w);
   // 排行榜关闭时首页不出现排行入口，但段位区仍在
   var homeNoRank = render.drawHome(ctx, w, h, theme, {
     canClaim: false, reward: 3, dailyLine: '今日已领',
     wallLine: '还没有形状', stickerLine: '手头还有 2 张贴纸',
     stageLine: '下一关 · 第 4 关', stageName: '避雷指南', playLabel: '继续第 4 关',
     leaderboardOn: false,
-    rank: { name: '青铜泡', badge: '#B07B4F', emblem: 'ring', score: 120, progress: 0.4, next: '白银泡', toNext: 180 }
+    rank: { name: '萌芽泡', tier: 0, step: 0, stepLabel: 'Ⅰ', badge: '#B07B4F', emblem: 'ring', score: 120, progress: 0.4, next: '萌芽泡 Ⅱ', toNext: 180 }
   }, 47, 0, menu);
   if (homeNoRank.buttons.some(function (b) { return b.action === 'home-rank'; })) {
     throw new Error('排行榜关闭时首页仍显示排行入口 ' + w);
@@ -206,7 +242,7 @@ sizes.forEach(function (sz) {
     wallLine: '还没有形状', stickerLine: '手头还有 2 张贴纸',
     stageLine: '下一关 · 第 4 关', stageName: '避雷指南', playLabel: '继续第 4 关',
     leaderboardOn: true,
-    rank: { name: '青铜泡', badge: '#B07B4F', emblem: 'ring', score: 120, progress: 0.4, next: '白银泡', toNext: 180 }
+    rank: { name: '萌芽泡', tier: 0, step: 0, stepLabel: 'Ⅰ', badge: '#B07B4F', emblem: 'ring', score: 120, progress: 0.4, next: '萌芽泡 Ⅱ', toNext: 180 }
   }, 47, 0, menu);
   if (!homeWithRank.buttons.some(function (b) { return b.action === 'home-rank'; })) {
     throw new Error('排行榜开启时首页缺少排行入口 ' + w);
@@ -274,7 +310,7 @@ var titleCapture = new Proxy({
   createLinearGradient: function () { return gradient; },
   createRadialGradient: function () { return gradient; },
   measureText: function (s) { return { width: String(s).length * 12 }; },
-  fillText: function (t, x) { titleTexts.push({ text: String(t), x: x, align: this.textAlign }); }
+  fillText: function (t, x, y) { titleTexts.push({ text: String(t), x: x, y: y, align: this.textAlign }); }
 }, {
   get: function (obj, prop) { if (prop in obj) return obj[prop]; return function () {}; },
   set: function (obj, prop, value) { obj[prop] = value; return true; }
@@ -284,12 +320,16 @@ var titleCapture = new Proxy({
   var menuT = { top: 47, bottom: 80, left: sz[0] - 95, right: sz[0] - 8 };
   var btnsT = render.drawHud(titleCapture, sz[0], theme, endlessHud, 47, menuT);
   var title = titleTexts.filter(function (o) { return o.text === '无尽模式'; })[0];
-  if (!title) return;
-  var left = title.align === 'right' ? title.x - title.text.length * 12 : title.x;
-  assert.ok(left >= btnsT.skinButton.x + btnsT.skinButton.w, '无尽标题不压皮肤按钮 ' + sz[0]);
-  assert.ok(title.x <= btnsT.playButton.x - 8, '无尽标题不压闯关按钮 ' + sz[0]);
+  assert.ok(title && title.align === 'center', '无尽标题在吸顶栏居中 ' + sz[0]);
+  assert.ok(title.x - title.text.length * 6 >= btnsT.homeButton.x + btnsT.homeButton.w + 8, '无尽标题不压返回按钮 ' + sz[0]);
+  assert.ok(title.x + title.text.length * 6 <= menuT.left - 8, '无尽标题不压微信胶囊 ' + sz[0]);
+  assert.ok(btnsT.homeButton.y + btnsT.homeButton.h <= btnsT.levelButton.y, '返回按钮在吸顶栏，不与入口行重叠 ' + sz[0]);
+  assert.ok(btnsT.playButton.x >= btnsT.levelButton.x + btnsT.levelButton.w + 4, '闯关按钮紧跟关卡按钮 ' + sz[0]);
+  assert.ok(btnsT.rankButton.x >= btnsT.playButton.x + btnsT.playButton.w + 4, '无尽榜按钮紧跟闯关按钮 ' + sz[0]);
+  assert.ok(btnsT.rankButton.x + btnsT.rankButton.w <= menuT.left - 8, '按钮组避开微信胶囊 ' + sz[0]);
+  assert.ok(btnsT.homeButton.x + btnsT.homeButton.w <= menuT.left - 8, '返回按钮避开微信胶囊 ' + sz[0]);
 });
-ok('无尽模式标题与闯关入口不重叠');
+ok('无尽模式标题、返回与三个入口不重叠');
 
 // 三色目标 + 三色进度 + 色块 chips 不重叠（HUD 布局回归）
 var hudTexts2 = [], hudDots = [];
@@ -323,6 +363,8 @@ ok('HUD 色块与进度文案不重叠');
 var goalTexts = [];
 var goalDots = 0;
 var goalCtx = new Proxy({
+  createLinearGradient: function () { return gradient; },
+  createRadialGradient: function () { return gradient; },
   measureText: function (s) { return { width: String(s).length * 10 }; },
   fillText: function (t) { goalTexts.push(String(t)); },
   arc: function (x, y, r) { if (r === 6) goalDots++; }

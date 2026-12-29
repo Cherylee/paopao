@@ -305,10 +305,10 @@ test('parkKind：乐园四种玩法轮流出现', function () {
   assert.strictEqual(logic.parkKind(25), 'blow');
 });
 
-test('roundStages：只展示到 60 关终点，末轮不超界', function () {
-  // 通关 59 关（正在打第 60 关）：最后一轮 49~60，共 12 行，不出现 61 关
+test('roundStages：无限关卡下展示当前章节一轮（16 种玩法循环）', function () {
+  // 通关 59 关（正在打第 60 关）：展示第 49~64 关一轮 16 关
   var rows = logic.roundStages(config, 59);
-  assert.strictEqual(rows.length, 12);
+  assert.strictEqual(rows.length, 16);
   assert.strictEqual(rows[0].name, '色彩入门');
   assert.strictEqual(rows[11].level, 60);
   // 通关 20 关：第 2 轮 17~32
@@ -317,25 +317,53 @@ test('roundStages：只展示到 60 关终点，末轮不超界', function () {
   assert.strictEqual(mid[0].level, 17);
 });
 
-test('chapterInfo：60 关 = 5 章 × 12 关', function () {
+test('chapterInfo：无限关卡下每 60 关 = 1 章，章节名循环', function () {
   var c1 = logic.chapterInfo(0, config);
   assert.strictEqual(c1.chapter, 1);
-  assert.strictEqual(c1.chapters, 5);
-  assert.strictEqual(c1.total, 60);
+  assert.strictEqual(c1.size, 60);
   assert.strictEqual(c1.name, '初识泡泡');
-  var c3 = logic.chapterInfo(30, config);
+  var c3 = logic.chapterInfo(120, config);
   assert.strictEqual(c3.chapter, 3);
   assert.strictEqual(c3.name, '连爆高手');
-  var c5 = logic.chapterInfo(59, config);
-  assert.strictEqual(c5.chapter, 5);
-  assert.strictEqual(c5.name, '泡泡传奇');
+  // 第 61 关进入第 2 章，章节名循环回第一个
+  var c6 = logic.chapterInfo(300, config);
+  assert.strictEqual(c6.chapter, 6);
+  assert.strictEqual(c6.name, '初识泡泡');
 });
 
-test('stageFinished/canStartStage：60 关收束', function () {
+test('stageFinished/canStartStage：无限关卡永不 finished', function () {
   assert.ok(!logic.stageFinished(0, config));
   assert.ok(!logic.stageFinished(59, config));
-  assert.ok(logic.stageFinished(60, config));
-  assert.ok(!logic.canStartStage(60, config));
+  assert.ok(!logic.stageFinished(60, config), '无限关卡通关 60 关也不 finished');
+  assert.ok(!logic.stageFinished(1000, config), '无限关卡通关 1000 关也不 finished');
+  assert.ok(logic.canStartStage(60, config));
+});
+
+test('stageStars：按剩余时间与连爆数给 1~3 星', function () {
+  var s3 = logic.stageStars({ rule: { timeLimit: 40000 }, startedAt: 0, now: 5000, game: { maxCombo: 9 } }, config);
+  assert.strictEqual(s3.stars, 3, '剩余多+大连爆=3星');
+  var s1 = logic.stageStars({ rule: { timeLimit: 40000 }, startedAt: 0, now: 39000, game: { maxCombo: 2 } }, config);
+  assert.strictEqual(s1.stars, 1, '时间耗尽+无连爆=1星');
+  // 剩余 40%（≥25% 但 <50%）= 时间2星，连爆5 = 2星，平均2星
+  var s2 = logic.stageStars({ rule: { timeLimit: 40000 }, startedAt: 0, now: 24000, game: { maxCombo: 5 } }, config);
+  assert.strictEqual(s2.stars, 2, '中间档=2星');
+  // 无时限关卡（keepChain）直接满时间星
+  var sKeep = logic.stageStars({ rule: { timeLimit: 0 }, startedAt: 0, now: 0, game: { maxCombo: 3 } }, config);
+  assert.strictEqual(sKeep.timeStar, 3);
+});
+
+test('rebirth 转生：集星门槛、奖励与加成', function () {
+  assert.strictEqual(logic.rebirthCount(59, config), 0);
+  assert.strictEqual(logic.rebirthCount(60, config), 1);
+  assert.strictEqual(logic.rebirthCount(120, config), 2);
+  assert.strictEqual(logic.rebirthStarGoal(0, config), 150);
+  assert.strictEqual(logic.rebirthStarGoal(1, config), 160);
+  assert.strictEqual(logic.rebirthStarGoal(5, config), 180, '封顶满分 180');
+  var rw = logic.rebirthReward(1, config);
+  assert.strictEqual(rw.bonusPct, 5);
+  assert.strictEqual(rw.skin, '轮回·青');
+  var rw7 = logic.rebirthReward(7, config);
+  assert.strictEqual(rw7.bonusPct, 30, '加成封顶 30%');
 });
 
 test('monthKey/prevMonthKey：月份与上月计算', function () {
@@ -387,17 +415,29 @@ test('seasonCheck：只有上月通关 60 关才次月重置，积分/段位/贴
   assert.strictEqual(r.cleared, 60);
 });
 
-test('rankInfo：8 段位按积分递进，带升级进度', function () {
+test('rankInfo：36 阶按积分递进，带小阶与升级进度', function () {
   var r0 = logic.rankInfo(0, config);
-  assert.strictEqual(r0.name, '青铜泡');
-  assert.strictEqual(r0.index, 0);
+  assert.strictEqual(r0.name, '萌芽泡');
+  assert.strictEqual(r0.tier, 0);
+  assert.strictEqual(r0.stepLabel, 'Ⅰ');
   assert.strictEqual(r0.toNext, config.ranks[1].min);
   var r1 = logic.rankInfo(config.ranks[1].min, config);
-  assert.strictEqual(r1.name, '白银泡');
-  var r7 = logic.rankInfo(config.ranks[7].min, config);
-  assert.strictEqual(r7.name, '传奇泡泡王');
-  assert.strictEqual(r7.next, null);
-  assert.strictEqual(r7.progress, 1);
+  assert.strictEqual(r1.name, '萌芽泡 Ⅱ');
+  assert.strictEqual(r1.step, 1);
+  var r3 = logic.rankInfo(config.ranks[3].min, config);
+  assert.strictEqual(r3.name, '水灵泡');
+  assert.strictEqual(r3.tier, 1);
+  var top = logic.rankInfo(config.ranks[config.ranks.length - 1].min, config);
+  assert.strictEqual(top.baseName, '永恒泡');
+  assert.strictEqual(top.step, 2);
+  assert.strictEqual(top.infinite, false);
+  assert.strictEqual(top.progress, 1);
+  var inf = logic.rankInfo(config.ranks[config.ranks.length - 1].min + 13000, config);
+  assert.strictEqual(inf.infinite, true);
+  assert.strictEqual(inf.name, '永恒泡 Ⅱ');
+  assert.strictEqual(inf.infLevel, 2);
+  var inf3 = logic.rankInfo(config.ranks[config.ranks.length - 1].min + 13000 * 2, config);
+  assert.strictEqual(inf3.name, '永恒泡 Ⅲ');
   var mid = logic.rankInfo(150, config);
   assert.ok(mid.progress > 0 && mid.progress < 1, '进度在 0~1 之间');
 });
@@ -405,8 +445,8 @@ test('rankInfo：8 段位按积分递进，带升级进度', function () {
 test('addScore：加积分并返回是否升段位', function () {
   var rec = logic.createRecord();
   var up = logic.addScore(rec, config.ranks[1].min, config);
-  assert.ok(up.up, '达到白银泡门槛即升段');
-  assert.strictEqual(up.rank.name, '白银泡');
+  assert.ok(up.up, '达到第二小阶门槛即升段');
+  assert.strictEqual(up.rank.name, '萌芽泡 Ⅱ');
   var no = logic.addScore(rec, 5, config);
   assert.ok(!no.up, '小积分不升段');
   assert.strictEqual(rec.score, config.ranks[1].min + 5);
@@ -531,7 +571,7 @@ test('homeStatus：展示未完成形状和下一关', function () {
   var home = logic.homeStatus(rec, config, now);
   assert.ok(!home.canClaim);
   assert.ok(home.wallLine.indexOf('形状还没拼完') >= 0);
-  assert.ok(home.stickerLine.indexOf('2 张贴纸') >= 0);
+  assert.ok(home.stickerLine.indexOf('2 张泡泡贴纸') >= 0);
   assert.strictEqual(home.level, 4);
   assert.strictEqual(home.playLabel, '继续第 4 关');
   assert.ok(home.dailyLine.indexOf('连续 2 天') >= 0);

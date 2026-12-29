@@ -106,6 +106,9 @@ assert.strictEqual(game.getScreen(), 'play', '从首页再次进入闯关');
 // 戳一个泡泡：产生粒子涟漪音效
 // 积分翻倍入口真实规则是随机且不频繁，集成测试里临时调成必定出现来验证入口接好
 config.doubleOffer = { chance: 1, minGap: 0, minLevel: 0 };
+// 本轮验证「通关弹窗」本身：临时冻结连爆分，只保留通关 +15 分，避免第一关就触发升段弹窗覆盖通关弹窗
+var savedComboTiers = config.scoreRule.comboTiers;
+config.scoreRule.comboTiers = [0, 0, 0, 0];
 var cleared0 = game.getRecord().cleared; // 在戳之前取基准
 var first = findBubble();
 assert.ok(first, '有可戳泡泡');
@@ -252,7 +255,7 @@ assert.strictEqual(game.getMode(), 'wall', '进入贴纸墙');
 game.getRecord().stickers = 2;
 game.startWall();
 game.step(clock, 16);
-assert.ok(game.getButtons().filter(function (b) { return b.action === 'wall-done'; }).length >= 2, '贴纸墙有顶部返回和底部返回游戏');
+assert.strictEqual(game.getButtons().filter(function (b) { return b.action === 'wall-done'; }).length, 1, '贴纸墙只在底部保留一个返回游戏入口');
 var wallGrid = game.getPark().grid;
 game.pointerDown(wallGrid.x + wallGrid.cell / 2, wallGrid.y + wallGrid.cell / 2);
 assert.strictEqual(game.getPark().placed.length, 1, '贴纸贴上墙');
@@ -339,19 +342,27 @@ var eb = findBubble();
 if (eb) { eb.x = 160; eb.y = 400; eb.baseX = 160; tap(160, 400); }
 clock += 20; game.step(clock, 16);
 assert.ok(game.getRecord().relaxPopped >= rp0, '解压戳破数累加');
-assert.ok((game.getRecord().score || 0) >= score0, '无尽模式也在攒积分');
-// 无尽模式右侧固定「闯关」入口
+assert.strictEqual(game.getRecord().score || 0, score0, '无尽模式不计入积分与段位');
+// 无尽模式顶栏 A：无尽模式 → 关卡 › → 闯关 › 靠左成组
 var goPlay = game.getButtons().filter(function (b) { return b.action === 'go-play'; })[0];
 assert.ok(goPlay, '无尽模式有返回闯关的入口');
 var levelBtn = game.getButtons().filter(function (b) { return b.action === 'stages'; })[0];
-assert.ok(goPlay.rect.x > levelBtn.rect.x + levelBtn.rect.w, '闯关入口在 HUD 右侧，不与关卡按钮重叠');
-// 离开无尽先弹结算（含积分翻倍入口），再进关卡进度
+assert.ok(goPlay.rect.x > levelBtn.rect.x + levelBtn.rect.w, '闯关入口紧跟关卡按钮，不与关卡按钮重叠');
+// 离开无尽先弹结算（只结算连爆分）：主按钮对齐点击意图，且必须能返回无尽
 tapButton('stages');
 game.step(clock, 16);
 var esModal = game.getModal();
 assert.ok(esModal && esModal.title === '无尽结算', '离开无尽先弹结算');
-assert.ok(esModal.primary && esModal.primary.action === 'next', '结算弹窗可继续闯关');
-assert.ok(esModal.secondary && esModal.secondary.action === 'stages', '结算弹窗可去关卡进度');
+assert.ok((game.getRecord().endlessBest || 0) > 0, '离开无尽记录最高连爆分');
+assert.ok(!esModal.extra, '无尽结算不再出现积分翻倍广告');
+assert.ok(esModal.primary && esModal.primary.action === 'stages', '点关卡按钮后主按钮是关卡进度');
+assert.ok(esModal.secondary && esModal.secondary.action === 'back-endless', '点关卡按钮后仍可返回无尽');
+tapModal('back-endless');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'endless', '结算弹窗返回无尽后留在无尽');
+assert.strictEqual(game.getMode(), 'endless', '返回无尽不改变模式');
+tapButton('stages');
+game.step(clock, 16);
 tapModal('stages');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getScreen(), 'stages', '结算后进入关卡进度');
@@ -360,25 +371,44 @@ tapButton('go-play');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getMode(), 'play', '关卡进度页一步回闯关');
 assert.strictEqual(game.getStageState().stage.level, game.getRecord().cleared + 1, '从当前关卡继续');
-// 直接点 HUD「闯关」：同样先结算再回闯关
+// 无尽界面：专属「无尽榜」入口 + 胶囊行「返回」按钮
+game.startEndless();
+clock += 20; game.step(clock, 16);
+assert.ok(game.getButtons().some(function (b) { return b.action === 'endless-rank'; }), '无尽界面有无尽榜入口');
+var endlessHomeBtn = game.getButtons().filter(function (b) { return b.action === 'endless-home'; })[0];
+assert.ok(endlessHomeBtn, '无尽界面有返回按钮');
+tapButton('endless-rank');
+game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'board', '无尽界面可打开无尽排行榜');
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'board-tab-friend' || b.action === 'board-tab-national'; }), '无尽排行榜是专属单榜，不含好友/全国页签');
+tapButton('board-close');
+game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'endless', '关闭无尽排行榜回到无尽界面');
+tapButton('endless-home');
+game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'home', '无尽界面返回按钮直接回首页');
 game.startEndless();
 clock += 20; game.step(clock, 16);
 tapButton('go-play');
 clock += 20; game.step(clock, 16);
 assert.ok(game.getModal(), 'HUD 闯关入口先弹无尽结算');
+assert.ok(game.getModal().secondary && game.getModal().secondary.action === 'back-endless', '闯关结算可返回无尽');
 tapModal('next');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getMode(), 'play', '结算确认后回到闯关玩法');
 assert.ok(!game.getButtons().some(function (b) { return b.action === 'go-play'; }), '闯关模式下不显示该入口');
 
-// 关卡一览页：通关12关后有无尽入口
+// 无尽入口收拢：关卡一览页不再放无尽按钮，解锁后只在首页「今日泡泡贴纸」卡里出现
 game.startStage(game.getRecord().cleared);
 clock += 20; game.step(clock, 16);
 tapButton('stages');
 game.step(clock, 16);
-assert.ok(game.getButtons().some(function (b) { return b.action === 'endless'; }), '通关12关后关卡页有无尽入口');
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'endless'; }), '关卡一览页不再重复放无尽入口');
 tapButton('back');
 game.step(clock, 16);
+game.startHome();
+clock += 20; game.step(clock, 16);
+assert.ok(game.getButtons().some(function (b) { return b.action === 'home-endless'; }), '解锁后首页贴纸卡有唯一无尽入口');
 
 // 月度赛季：上月通关 60 关 → 次月重置回第 1 关，积分/段位/贴纸保留
 var seasonClock = new Date(2023, 10, 1, 12, 0, 0).getTime(); // 2023-11
@@ -408,5 +438,19 @@ game.step(seasonClock, 16);
 assert.strictEqual(rec.cleared, 17, '未通关 60 关不重置');
 assert.ok(!game.getModal(), '未通关不弹新月提示');
 
+// 泡泡排行榜：打开 → 切全国榜 → 关闭确定回首页
+game.startHome();
+game.step(seasonClock, 16);
+tapButton('home-rank');
+assert.strictEqual(game.getScreen(), 'board', '首页可打开泡泡排行榜');
+game.step(seasonClock, 16);
+assert.ok(game.getButtons().some(function (b) { return b.action === 'board-tab-national'; }), '排行榜有全国榜页签');
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'board-tab-endless'; }), '首页排行榜不放无尽榜');
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'home'; }), '排行榜屏蔽底层 HUD 入口');
+tapButton('board-tab-national');
+assert.strictEqual(game.getScreen(), 'board', '切换全国榜保持打开');
+tapButton('board-close');
+assert.strictEqual(game.getScreen(), 'home', '关闭排行榜回到首页');
+
 Date.now = realNow;
-console.log('入口集成测试通过（闯关 → 通关弹窗 → 下一关 → 失败重试 → 关卡页 → 解压关 → 无尽模式 → 存档 → 月度赛季）');
+console.log('入口集成测试通过（闯关 → 通关弹窗 → 下一关 → 失败重试 → 关卡页 → 解压关 → 无尽模式 → 存档 → 月度赛季 → 泡泡排行榜开关）');

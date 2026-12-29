@@ -6,3 +6,5 @@ _preview_check.png
 .DS_Store
 Thumbs.db
 *.log
+generated-images/
+.workbuddy/

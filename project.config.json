@@ -31,6 +31,10 @@
         "type": "folder"
       },
       {
+        "value": "generated-images",
+        "type": "folder"
+      },
+      {
         "value": "assets/avatar.png",
         "type": "file"
       },

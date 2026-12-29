@@ -1,7 +1,7 @@
 /**
  * 入口状态机：闯关模式。
  * home(打开首页) / play(闯关) / relax(解压关) / endless(无尽) / stages / board(排行榜) + modal(通关/失败/解压结束/升级/无尽结算)。
- * 积分决定段位（8 级泡泡等级）；闯关线 60 关收束后主打无尽刷积分；泡泡外形每局随机。
+ * 积分决定段位（8 级泡泡等级）；无尽模式只计连爆分、不计入积分与段位；泡泡质感每局随机、整局统一。
  */
 var config = require('./src/config.js');
 var logic = require('./src/logic.js');
@@ -14,18 +14,94 @@ var screen = 'home';     // home|play|relax|endless|stages|board
 var wallFromHome = false;
 var mode = 'play';       // play|relax|endless（覆盖页不改）
 var stageState = null;   // 当前关 {stage,rule,game,startedAt,status}
-var endlessGame = null;  // 无尽模式泡泡场
-var endlessGain = 0;     // 无尽本局攒的积分
+var endlessGame = null;  // 无尽模式泡泡场（score 即连爆分，不计入 record.score）
 var modal = null;        // {title,lines,primary,secondary,accent}
 var park = null;         // 泡泡乐园 / 泡泡墙
 var rewardFx = null;     // 通关奖励演出
-var pendingModal = null; // 演出结束后再弹出的通关窗
+var pendingModal = null; // 演出结束后再弹出的关键节点弹窗
+var pendingAutoNext = null; // 演出结束后自动进下一关（普通关）
+var failStreak = 0;         // 同一关连续失败次数，达 3 次后给卡关锦囊
+var failStageLevel = 0;     // 记录连续失败对应的关卡
 var slowUntil = 0;       // 金泡泡慢动作截止时间
 var firstPopGuide = null;// 新手首爆引导 {born}
 var stageGain = 0;       // 本关通关积分（结算翻倍用）
 var stageDoubled = false;
 var lastSeasonCheck = '';// 上次检查的月份 YYYY-MM
 var pendingSeasonModal = null; // 跨月重置提示（不打断当前弹窗）
+var bubbleStyle = 'classic'; // 本局泡泡质感：classic | mist | jelly
+var boardTab = 'friend';     // 泡泡排行榜页签：friend | national | endless
+var boardFromHome = false;   // 是否从首页打开排行榜，关闭后确定回首页
+var boardFromEndless = false; // 是否从无尽界面打开无尽排行榜，关闭后回到无尽
+var nationalRows = null;     // 全国榜数据 [{nickname,score,isSelf}]
+var nationalStatus = 'idle'; // idle|loading|done|fail
+var endlessRows = null;      // 无尽榜数据 [{nickname,score,isSelf}]
+var endlessRankStatus = 'idle'; // idle|loading|done|fail
+var boardPanelRect = null;   // 排行榜面板区域，用于点遮罩关闭
+
+/** 今日任务已领取后的轮换文案：每次进入闯关随机换一条，本局内稳定不闪烁，且避开上一条 */
+var DAILY_ALT_LABELS = [
+  '泡泡圈&积分进度', '泡泡圈&段位升级', '泡泡圈&闯关进度', '泡泡圈&攒积分', '泡泡圈&小目标',
+  '泡泡圈&泡泡排行', '泡泡圈&冲榜啦', '泡泡圈&好友榜', '泡泡圈&比一比',
+  '泡泡圈&有惊喜', '泡泡圈&贴纸墙', '泡泡圈&去拼贴', '泡泡圈&逛一逛', '泡泡圈&新关卡'
+];
+var dailyChipCurrent = null; // 本局展示的轮换文案
+function rollDailyChip(now) {
+  if (logic.canClaimDaily(record, now)) {
+    dailyChipCurrent = null;
+    return;
+  }
+  var pool = DAILY_ALT_LABELS;
+  if (dailyChipCurrent && pool.length > 1) {
+    pool = pool.filter(function (s) { return s !== dailyChipCurrent; });
+  }
+  dailyChipCurrent = pool[Math.floor(Math.random() * pool.length)];
+}
+function dailyChipLabel(now) {
+  if (logic.canClaimDaily(record, now)) {
+    return { label: '泡泡圈&今日任务', ready: true };
+  }
+  if (!dailyChipCurrent) rollDailyChip(now);
+  return { label: dailyChipCurrent, ready: false };
+}
+
+/** 首页副标题：未领固定引导领贴纸；已领后每次回首页随机一条关卡金句，避开上一条 */
+var HOME_TAGLINE_FIXED = '今天先领泡泡贴纸，再接着拼、接着闯';
+var HOME_TAGLINES = [
+  '攒够6颗珊瑚红，再一口气捏爆', '红和黄分开算，别混着捏才走得快',
+  '九次连爆，手稳的人先笑到最后', '紫色碰不得，稳住手就能一路绿灯',
+  '攒一屏同色，三场大爆炸等着你', '限时狂飙，连爆一次能顶半屏',
+  '红→黄→蓝，按节奏来比乱点更快', '不补泡只消同色，一屏清干净才爽',
+  '红黄蓝各凑一盘，三色齐开最过瘾', '只有5次机会，每一击都得算准',
+  '别让手停太久，连击一上手就上头', '顺序要对、紫色要躲，高手就爱这关',
+  '小的别贪，只挑大颗的捏才计数', '落单不算输，凑够同色再冲锋',
+  '红→蓝→绿轮着来，节奏对了就顺', '躲开紫炸弹，攒出三场痛快大爆炸',
+  '下一关的玩法还没见过，去开个眼界', '通关60关的路，就从这一颗开始',
+  '段位还差一点积分，捏几颗就上去了', '好友榜就在前面，再冲一把就超越'
+];
+var homeTaglineCurrent = null;
+function rollHomeTagline(now) {
+  if (logic.canClaimDaily(record, now)) {
+    homeTaglineCurrent = null;
+    return HOME_TAGLINE_FIXED;
+  }
+  var pool = HOME_TAGLINES;
+  if (homeTaglineCurrent && pool.length > 1) {
+    pool = pool.filter(function (s) { return s !== homeTaglineCurrent; });
+  }
+  homeTaglineCurrent = pool[Math.floor(Math.random() * pool.length)];
+  return homeTaglineCurrent;
+}
+function homeTagline(now) {
+  if (logic.canClaimDaily(record, now)) return HOME_TAGLINE_FIXED;
+  if (!homeTaglineCurrent) return rollHomeTagline(now);
+  return homeTaglineCurrent;
+}
+
+/** 每局随机一种泡泡质感，避开上一局，整局所有泡泡统一不混用 */
+function rollBubbleStyle() {
+  bubbleStyle = render.pickBubbleStyle(bubbleStyle);
+  render.setBubbleStyle(bubbleStyle);
+}
 
 var record = logic.normalizeRecord(platform.getStorage(config.storage.record));
 if (!platform.getStorage(config.storage.record)) {
@@ -53,9 +129,9 @@ cloud.bootstrap(record, function (merged) {
 platform.onHide(function () { cloud.flush(record); });
 
 var rankMascotImg = null; // 首页段位 Q 版形象兜底单图
-var rankMascotImgs = [];  // 8 段位各自皇冠颜色/款式的形象，按 rank.index 取用
+var rankMascotImgs = [];  // 12 大档生灵泡专属形象，按 rank.tier 直接取用（0-based）
 platform.loadImage('assets/avatars/rank-mascot.png', function (img) { rankMascotImg = img; });
-for (var mi = 1; mi <= 8; mi++) {
+for (var mi = 1; mi <= 12; mi++) {
   (function (idx) {
     platform.loadImage('assets/avatars/rank-mascot-' + idx + '.png', function (img) {
       rankMascotImgs[idx - 1] = img;
@@ -91,11 +167,11 @@ function checkSeason(now) {
     title: '新月开启！', accent: config.theme.star,
     lines: [
       '上月通关 60 关，本月从第 1 关重新出发',
-      '段位与贴纸全保留 · 纪念徽章 ×' + res.badges + '，积分 +' + res.bonus
+      '段位与泡泡贴纸全保留 · 纪念徽章 ×' + res.badges + '，积分 +' + res.bonus
     ],
     primary: { label: '开始新一月', action: 'season-ok' }
   };
-  if (modal || rewardFx || pendingModal) pendingSeasonModal = tip;
+  if (modal || rewardFx || pendingModal || pendingAutoNext) pendingSeasonModal = tip;
   else modal = tip;
 }
 checkSeason(Date.now());
@@ -180,9 +256,73 @@ function startHome() {
   firstPopGuide = null;
   stageGain = 0; stageDoubled = false;
   particles = []; ripples = []; flashes = []; combos = [];
-  quote = null; modal = null; rewardFx = null; pendingModal = null;
+  quote = null; modal = null; rewardFx = null; pendingModal = null; pendingAutoNext = null;
   screen = 'home'; mode = 'play';
+  rollHomeTagline(Date.now());
   persistScore();
+}
+
+/** 拉取云端榜（national=累计积分 / endless=无尽连爆分）：先上报我的分数，再读取前 N 名；失败静默降级 */
+function loadCloudRank(tab) {
+  var isEndless = tab === 'endless';
+  var cfg = (config.leaderboard && (isEndless ? config.leaderboard.endless : config.leaderboard.national)) || {};
+  if (!cfg.enabled) {
+    if (isEndless) endlessRankStatus = 'fail'; else nationalStatus = 'fail';
+    return;
+  }
+  if (isEndless) { endlessRankStatus = 'loading'; endlessRows = null; }
+  else { nationalStatus = 'loading'; nationalRows = null; }
+  var myVal = isEndless ? (record.endlessBest || 0) : (record.score || 0);
+  platform.cloudRankSubmit(cfg.collection, myVal, record.nickname || '泡泡玩家', function () {
+    platform.cloudRankFetch(cfg.collection, cfg.limit || 30, function (err, rows) {
+      if (isEndless) {
+        if (err || !rows) {
+          endlessRankStatus = 'fail';
+          if (err) console.warn('[rank] endless fetch failed', err);
+          return;
+        }
+        endlessRows = rows;
+        endlessRankStatus = 'done';
+      } else {
+        if (err || !rows) {
+          nationalStatus = 'fail';
+          if (err) console.warn('[rank] national fetch failed', err);
+          return;
+        }
+        nationalRows = rows;
+        nationalStatus = 'done';
+      }
+    });
+  });
+}
+
+function loadNationalRank() { loadCloudRank('national'); }
+function loadEndlessRank() { loadCloudRank('endless'); }
+
+/** 记录无尽本局连爆分，刷新历史最高连爆分；返回是否破纪录 */
+function syncEndlessBest() {
+  var cur = endlessGame ? Math.max(0, Math.floor(endlessGame.score || 0)) : 0;
+  var prev = record.endlessBest || 0;
+  if (cur > prev) {
+    record.endlessBest = cur;
+    saveRecord();
+    return true;
+  }
+  return false;
+}
+
+/** 关闭泡泡排行榜：从首页打开回首页，从无尽界面打开回无尽 */
+function closeBoard() {
+  boardFromHome = false;
+  boardPanelRect = null;
+  if (screen === 'board') {
+    if (boardFromEndless) {
+      boardFromEndless = false;
+      screen = 'endless';
+    } else {
+      startHome();
+    }
+  }
 }
 
 function startStage(cleared) {
@@ -191,18 +331,26 @@ function startStage(cleared) {
     startEndless();
     return;
   }
+  rollBubbleStyle();
+  rollDailyChip(Date.now());
   stageState = logic.createStage(config, cleared, playField(), Math.random, Date.now(), false);
   endlessGame = null;
   particles = []; ripples = []; flashes = []; combos = [];
-  quote = null; modal = null; skinTip = null; park = null; rewardFx = null; pendingModal = null;
+  quote = null; modal = null; skinTip = null; park = null; rewardFx = null; pendingModal = null; pendingAutoNext = null;
   wallFromHome = false;
   stageGain = 0; stageDoubled = false;
   firstPopGuide = record.cleared === 0 && !record.feltBigCombo ? { born: Date.now() } : null;
   lastQuoteAt = Date.now();
+  // 换关重置连续失败计数；重试本关保留，达 3 次后在界面给卡关锦囊
+  if (stageState.stage.level !== failStageLevel) {
+    failStageLevel = stageState.stage.level;
+    failStreak = 0;
+  }
   screen = 'play'; mode = 'play';
 }
 
 function startRelax() {
+  rollBubbleStyle();
   stageState = logic.createStage(config, record.cleared, playField(), Math.random, Date.now(), true);
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null;
@@ -211,6 +359,7 @@ function startRelax() {
 }
 
 function startPark(kind) {
+  rollBubbleStyle();
   wallFromHome = false;
   var field = playField();
   if (kind === 'burst') park = parkLogic.createBurst(field, Date.now(), config);
@@ -222,7 +371,7 @@ function startPark(kind) {
     park.bubbleSkin = skins[Math.floor(Math.random() * skins.length)] || 'classic';
   }
   particles = []; ripples = []; flashes = []; combos = [];
-  quote = null; modal = null; skinTip = null; rewardFx = null; pendingModal = null;
+  quote = null; modal = null; skinTip = null; rewardFx = null; pendingModal = null; pendingAutoNext = null;
   screen = 'park'; mode = 'park';
 }
 
@@ -233,7 +382,7 @@ function startWall() {
   park = parkLogic.createWall(playField(), record, config);
   if (park) park.needAdLayout = canOfferStickerAd();
   particles = []; ripples = []; flashes = []; combos = [];
-  quote = null; modal = null; skinTip = null;
+  quote = null; modal = null; skinTip = null; pendingAutoNext = null;
 }
 
 function leaveWall() {
@@ -252,8 +401,10 @@ function claimToday() {
   }
   var after = logic.rankInfo(record.score, config);
   persistScore();
+  rollDailyChip(Date.now());
+  rollHomeTagline(Date.now());
   skinTip = {
-    text: '贴纸 +' + n + ' · 签到积分 +' + logic.dailyScoreBonus(record, config) +
+    text: '泡泡贴纸 +' + n + ' · 签到积分 +' + logic.dailyScoreBonus(record, config) +
       (after.index > before.index ? ' · 升段位啦！' : ''),
     born: Date.now(),
     duration: 1800
@@ -287,7 +438,7 @@ function clearCurrentWall() {
   if (!parkLogic.clearWall(park)) return;
   saveWall();
   syncWallLayout();
-  skinTip = { text: '墙已清空，贴纸都收回来了', born: Date.now(), duration: 1600 };
+  skinTip = { text: '墙已清空，泡泡贴纸都收回来了', born: Date.now(), duration: 1600 };
 }
 
 function archiveCurrentWall() {
@@ -302,7 +453,7 @@ function archiveCurrentWall() {
   var lastPage = Math.max(0, Math.ceil((park.walls.length || 1) / pageSize) - 1);
   refreshWall(-2, lastPage);
   skinTip = {
-    text: replacing ? '收藏册已满，最早一张已替换' : '已收进收藏册，贴纸收回来了',
+    text: replacing ? '收藏册已满，最早一张已替换' : '已收进收藏册，泡泡贴纸收回来了',
     born: Date.now(),
     duration: 1800
   };
@@ -313,22 +464,26 @@ function colorOf(id) {
 }
 
 function startEndless() {
+  rollBubbleStyle();
   endlessGame = logic.createGame(config, playField(), Math.random, Date.now(), { speed: 1, mainColor: null });
-  endlessGain = 0;
   particles = []; ripples = []; flashes = []; combos = [];
-  quote = null; modal = null; skinTip = null;
+  quote = null; modal = null; skinTip = null; pendingAutoNext = null;
   screen = 'endless'; mode = 'endless';
 }
 
-/** 离开无尽模式：先弹结算（积分翻倍入口），再决定去闯关还是留下 */
+/** 离开无尽模式：只结算连爆分（不计入积分/段位），同步最高连爆分到无尽榜 */
 function leaveEndlessSummary(primaryAction, primaryLabel, secondaryAction, secondaryLabel) {
+  var fresh = syncEndlessBest();
   persistScore();
-  var canDouble = endlessGain > 0 && platform.canShowRewarded(config.ads);
+  var ec = (config.leaderboard && config.leaderboard.endless) || {};
+  if (ec.enabled && record.endlessBest > 0) {
+    platform.cloudRankSubmit(ec.collection, record.endlessBest, record.nickname || '泡泡玩家', function () {});
+  }
   modal = {
     title: '无尽结算', accent: config.theme.star,
-    lines: ['连爆分 ' + fmtNum(endlessGame ? endlessGame.score : 0) + ' · 戳破 ' + (endlessGame ? endlessGame.popped : 0) + ' 个',
-      '本局积分 +' + endlessGain + (canDouble ? '，看广告翻倍' : '')],
-    extra: canDouble ? { label: '看广告 积分翻倍', action: 'double-endless' } : null,
+    lines: ['本局连爆分 ' + fmtNum(endlessGame ? endlessGame.score : 0) + ' · 戳破 ' + (endlessGame ? endlessGame.popped : 0) + ' 个',
+      fresh ? '刷新最高连爆分纪录 ' + fmtNum(record.endlessBest) + '！' : '历史最高连爆分 ' + fmtNum(record.endlessBest || 0)],
+    extra: null,
     primary: { label: primaryLabel, action: primaryAction },
     secondary: secondaryLabel ? { label: secondaryLabel, action: secondaryAction } : null
   };
@@ -401,60 +556,118 @@ function nextHook(rule) {
   return hooks[rule] || '下一关更有意思，马上开始！';
 }
 
+/** 卡关锦囊：同一关连续失败 3 次后，按当前规则给一句真正能用的打法提示 */
+var STUCK_TIPS = {
+  clearColor: '等红泡攒够一次连爆再戳',
+  dualColor: '红和黄分开凑，别混着点',
+  chainTimes: '先数够同色数量再下指',
+  avoidColor: '避开紫色，攒够同色连爆再戳',
+  bigChain: '耐心攒大坨同色，一次爆开',
+  speed: '别挑色，见同色就连着戳',
+  orderColor: '按红→黄→蓝，点错会退步',
+  clearScreen: '从边缘同色开始，别断链',
+  triColor: '哪色多先收哪色，别平均',
+  precise: '机会有限，凑满绿再出手',
+  keepChain: '别停手，隔一会儿就戳同色',
+  avoidOrder: '先躲紫色，再按红→黄→蓝',
+  bigBubble: '只点大颗红泡，小颗不算',
+  mustChain: '落单不点，攒够同色再连爆',
+  switchTarget: '跟着当前多出的颜色走',
+  bombBig: '紫色别碰，攒够大坨再爆'
+};
+function stuckTip(rule) {
+  return STUCK_TIPS[rule] || '稳住节奏，先凑同色连爆';
+}
+
 function onStageWon() {
+  failStreak = 0; failStageLevel = 0;
   record.cleared++;
   var stage = stageState.stage;
   var newCleared = record.cleared;
-  var total = (config.endgame && config.endgame.totalLevels) || 60;
+  var total = (config.endgame && config.endgame.totalLevels) || 0; // 0 = 无限关卡
   var gain = logic.stageClearScore(config);
   var rankUp = logic.addScore(record, gain, config);
   stageGain = gain;
   stageDoubled = false;
+  // 星级评价：按剩余时间 + 连爆数给 1~3 星，取最高星存档
+  var starRes = logic.stageStars({ rule: stageState.rule, startedAt: stageState.startedAt, now: Date.now(), game: stageState.game }, config);
+  if (!record.stars) record.stars = {};
+  record.stars[stage.level] = Math.max(record.stars[stage.level] || 0, starRes.stars);
+  // 转生：通关满一章且集星达标才触发；满章后检查是否满足转生门槛
+  var rebirthTrigger = false;
+  var rebirthInfo = null;
+  var chapterSize = (config.endgame && config.endgame.chapterSize) || 60;
+  if (newCleared % chapterSize === 0) {
+    var chIdx = newCleared / chapterSize - 1; // 刚完成的是第 chIdx 章（0-based）
+    var goal = logic.rebirthStarGoal(record.rebirth || 0, config);
+    var sum = logic.chapterStarSum(record, chIdx, config);
+    if (sum >= goal) {
+      rebirthTrigger = true;
+      record.rebirth = (record.rebirth || 0) + 1;
+      rebirthInfo = logic.rebirthReward(record.rebirth, config);
+      // 转生奖励：永久积分加成按比例额外发积分（计入累计，但不触发翻倍/升段弹窗叠加）
+      if (rebirthInfo.bonus > 0) {
+        var bonusScore = Math.max(0, Math.floor(record.score * rebirthInfo.bonus));
+        if (bonusScore > 0) logic.addScore(record, bonusScore, config);
+      }
+    }
+  }
   saveRecord();
 
   var firstEndless = logic.endlessUnlocked(config, newCleared) && newCleared === config.endless.unlockAt;
-  var finale = newCleared === total;
-  var lines;
-  var nextModal;
-  if (finale) {
-    record.clearedMonth = logic.monthKey(Date.now());
-    lines = [total + ' 关全部通关，你是泡泡传奇！', '积分 +' + gain + ' · 无尽模式等你刷高分'];
-    nextModal = {
-      title: '闯关通关！', accent: config.theme.star,
-      lines: lines,
-      primary: { label: '进入无尽模式', action: 'endless' },
-      secondary: { label: '看关卡进度', action: 'stages' }
-    };
-  } else if (firstEndless) {
-    nextModal = {
-      title: '解锁无尽模式！', accent: config.theme.star,
-      lines: ['已通关 ' + config.endless.unlockAt + ' 关', '无尽模式：无限戳、随便玩'],
-      primary: { label: '进入无尽', action: 'endless' },
-      secondary: { label: '继续闯关', action: 'next' }
-    };
-  } else {
-    var kind = logic.parkKind(newCleared);
-    var nextStage = logic.stageDef(config, newCleared);
-    lines = ['积分 +' + gain + (rankUp.up ? ' · 升段位！' : ''), nextHook(nextStage.rule)];
-    nextModal = {
-      title: '第 ' + stage.level + ' 关通关！', accent: config.theme.star,
-      lines: lines,
-      primary: { label: kind ? '进入乐园' : '下一关', action: kind ? 'park' : 'next' },
-      secondary: null
-    };
-  }
-  // 升段位优先庆祝：段位弹窗直接接管本次结算
-  if (rankUp.up) {
-    nextModal = {
-      title: '升段位 · ' + rankUp.rank.name, accent: rankUp.rank.badge,
-      lines: [rankUp.rank.line, '积分 ' + rankUp.rank.score + (rankUp.rank.next ? ' · 再攒 ' + rankUp.rank.toNext + ' 分升 ' + rankUp.rank.next : '')],
-      primary: { label: '继续', action: finale ? 'endless' : (firstEndless ? 'endless' : (logic.parkKind(newCleared) ? 'park' : 'next')) },
-      secondary: null
-    };
-  } else if (platform.canShowRewarded(config.ads) && logic.shouldOfferDouble(record, newCleared, config, Math.random)) {
-    // 积分翻倍入口随机出现，且不频繁（间隔由 shouldOfferDouble 控制）
-    record.lastDoubleOffer = newCleared;
-    nextModal.extra = { label: '看广告 积分翻倍', action: 'double-score' };
+  var finale = total > 0 && newCleared === total; // 无限关卡无 finale
+  if (finale) record.clearedMonth = logic.monthKey(Date.now());
+  var kind = logic.parkKind(newCleared);
+  var nextStage = logic.stageDef(config, newCleared);
+  var hook = nextHook(nextStage.rule);
+  // 积分翻倍入口随机出现且不频繁；升段位弹窗优先庆祝，不与广告叠加
+  var offerDouble = !rankUp.up && !rebirthTrigger && platform.canShowRewarded(config.ads)
+    && logic.shouldOfferDouble(record, newCleared, config, Math.random);
+  if (offerDouble) record.lastDoubleOffer = newCleared;
+  // 分层触发：普通关自动进下一关＋顶部轻提示；关键节点才弹窗打断
+  var keyMoment = finale || firstEndless || !!kind || rankUp.up || offerDouble || rebirthTrigger;
+  var nextModal = null;
+  if (keyMoment) {
+    if (finale) {
+      nextModal = {
+        title: '闯关通关！', accent: config.theme.star,
+        lines: [total + ' 关全部通关，你是泡泡传奇！', '积分 +' + gain + ' · 首页「无尽模式」入口已开启'],
+        primary: { label: '看关卡进度', action: 'stages' },
+        secondary: null
+      };
+    } else if (rebirthTrigger) {
+      nextModal = {
+        title: '转生成功 · ' + rebirthInfo.title, accent: config.theme.star,
+        lines: ['通关第 ' + newCleared + ' 关 · 开启第 ' + (record.rebirth + 1) + ' 章',
+          '获得专属皮肤「' + rebirthInfo.skin + '」· 积分加成 +' + rebirthInfo.bonusPct + '%'],
+        primary: { label: '继续闯关', action: 'next' },
+        secondary: null
+      };
+    } else if (firstEndless) {
+      nextModal = {
+        title: '解锁无尽模式！', accent: config.theme.star,
+        lines: ['已通关 ' + config.endless.unlockAt + ' 关', '首页「今日泡泡贴纸」卡新增无尽入口 · 只计连爆分'],
+        primary: { label: '继续闯关', action: 'next' },
+        secondary: null
+      };
+    } else if (rankUp.up) {
+      nextModal = {
+        title: '升段位 · ' + rankUp.rank.name, accent: rankUp.rank.badge,
+        lines: [rankUp.rank.line, '积分 ' + rankUp.rank.score + (rankUp.rank.next ? ' · 再攒 ' + rankUp.rank.toNext + ' 分升 ' + rankUp.rank.next : '')],
+        primary: { label: '继续', action: kind ? 'park' : 'next' },
+        secondary: null
+      };
+    } else {
+      var starStr = '';
+      for (var si = 0; si < 3; si++) starStr += (si < starRes.stars ? '★' : '☆');
+      nextModal = {
+        title: '第 ' + stage.level + ' 关通关！', accent: config.theme.star,
+        lines: [starStr + '  积分 +' + gain, hook],
+        primary: { label: kind ? '进入乐园' : '下一关', action: kind ? 'park' : 'next' },
+        secondary: null
+      };
+    }
+    if (offerDouble) nextModal.extra = { label: '看广告 积分翻倍', action: 'double-score' };
   }
   var skinName = '';
   if (newCleared <= (config.themes || []).length && config.themes[newCleared - 1]) {
@@ -462,24 +675,35 @@ function onStageWon() {
   }
   rewardFx = {
     born: Date.now(),
-    duration: config.rewardFxMs || 1400,
+    duration: config.rewardFxMs || 1100,
+    // 普通关只在中间弹一句话带动下一关；关键节点仍显示通关/新主题，由弹窗承接后续
+    hookOnly: !keyMoment,
     title: '通关！',
-    sub: skinName ? ('新主题 · ' + skinName) : ('积分 +' + gain),
+    sub: keyMoment ? (skinName ? ('新主题 · ' + skinName) : ('积分 +' + gain)) : hook,
     colors: config.colors
   };
   pendingModal = nextModal;
+  pendingAutoNext = keyMoment ? null : true;
   modal = null;
   persistScore();
 }
 
 function onStageFailed() {
   var stage = stageState.stage;
+  // 同一次失败弹窗可能被重复打开，按 stageState.failCounted 防重入
+  if (stageState && !stageState.failCounted) {
+    stageState.failCounted = true;
+    if (failStageLevel === stage.level) failStreak++;
+    else { failStageLevel = stage.level; failStreak = 1; }
+  }
   var canRevive = platform.canOfferRevive(config.ads) && stageState && !stageState.revived;
+  var lines = canRevive
+    ? ['第 ' + stage.level + ' 关 · ' + stage.name, '重试会清空本关进度，看广告可保留进度']
+    : ['第 ' + stage.level + ' 关 · ' + stage.name, '重试会清空本关进度，再来一次'];
+  if (failStreak >= 3) lines.push('底部「卡关锦囊」已更新，照着打更稳');
   modal = {
     title: '差一点！', accent: config.theme.fail,
-    lines: canRevive
-      ? ['第 ' + stage.level + ' 关 · ' + stage.name, '重试会清空本关进度，看广告可保留进度']
-      : ['第 ' + stage.level + ' 关 · ' + stage.name, '重试会清空本关进度，再来一次'],
+    lines: lines,
     extra: canRevive ? { label: '看广告复活', action: 'revive' } : null,
     primary: null,
     secondary: { label: '重试本关', action: 'retry' }
@@ -503,6 +727,7 @@ function reviveCurrentStage() {
       return;
     }
     modal = null;
+    if (stageState) stageState.failCounted = false; // 复活后再次失败算新的一次
     skinTip = { text: '复活成功，继续本关', born: Date.now(), duration: 1400 };
   });
 }
@@ -512,7 +737,7 @@ function watchStickerAd() {
   platform.showRewardedVideo(config.ads, function (watched, err) {
     if (!watched) {
       skinTip = {
-        text: err ? platform.adFailMessage(err) : '看完广告才能领贴纸',
+        text: err ? platform.adFailMessage(err) : '看完广告才能领泡泡贴纸',
         born: Date.now(),
         duration: 1800
       };
@@ -525,7 +750,7 @@ function watchStickerAd() {
     saveWall();
     refreshWall(-1);
     skinTip = grant.overflowScore > 0
-      ? { text: '贴纸已满，折成积分 +' + grant.overflowScore, born: Date.now(), duration: 1800 }
+      ? { text: '泡泡贴纸已满，折成积分 +' + grant.overflowScore, born: Date.now(), duration: 1800 }
       : { text: '泡泡贴纸 +' + grant.added, born: Date.now(), duration: 1400 };
   });
 }
@@ -559,10 +784,6 @@ function handleModalAction(action) {
     doubleStageScore();
     return;
   }
-  if (action === 'double-endless') {
-    doubleEndlessScore();
-    return;
-  }
   modal = null;
   if (action === 'next') {
     saveWall();
@@ -574,7 +795,6 @@ function handleModalAction(action) {
   } else if (action === 'relax') startRelax();
   else if (action === 'park') startPark(logic.parkKind(record.cleared) || 'blow');
   else if (action === 'wall') { wallFromHome = false; startWall(); }
-  else if (action === 'endless') startEndless();
   else if (action === 'back-endless') { screen = 'endless'; }
   else if (action === 'home') startHome();
   else if (action === 'stages') { screen = 'stages'; }
@@ -610,40 +830,22 @@ function doubleStageScore() {
   });
 }
 
-function doubleEndlessScore() {
-  if (endlessGain <= 0) return;
-  platform.showRewardedVideo(config.ads, function (watched, err) {
-    if (!watched) {
-      skinTip = {
-        text: err ? platform.adFailMessage(err) : '看完广告才能翻倍',
-        born: Date.now(),
-        duration: 1800
-      };
-      return;
-    }
-    var rankUp = logic.addScore(record, endlessGain, config);
-    persistScore();
-    endlessGain = 0;
-    if (modal) {
-      modal.lines[1] = '积分已翻倍入账' + (rankUp.up ? ' · 升段位！' : '');
-      modal.extra = null;
-    }
-    skinTip = { text: '积分翻倍成功！', born: Date.now(), duration: 1600 };
-  });
-}
-
 // ============ HUD 数据 ============
 
 function buildStageHud(now) {
   if (!stageState) return { mode: 'stage' };
   var h = stageState.rule.hud(stageState.game, now);
+  var rk = logic.rankInfo(record.score, config);
+  var chip = dailyChipLabel(now);
   return {
     mode: 'stage', level: stageState.stage.level, stageName: stageState.stage.name,
     goals: h.goals || null,
     target: h.target, progress: h.progress, ratio: h.ratio, chips: h.chips || null,
     timeLeft: logic.timeLeft(stageState, now),
-    dailyLabel: logic.canClaimDaily(record, now) ? '领今日贴纸' : '今日好礼 ›',
-    dailyReady: logic.canClaimDaily(record, now)
+    score: record.score || 0,
+    rankLabel: rk.name,
+    dailyLabel: chip.label,
+    dailyReady: chip.ready
   };
 }
 
@@ -681,19 +883,19 @@ function buildWallHud() {
   if (park && park.viewAlbum === -1) {
     var cur = parkLogic.currentShape(park);
     stats = [
-      { label: '剩余贴纸', value: String(stickers) },
+      { label: '剩余泡泡贴纸', value: String(stickers) },
       { label: '当前形状', value: cur ? cur.name : '爱心' },
       { label: '拼贴进度', value: (park.placed ? park.placed.length : 0) + '/' + (cur ? cur.need : 40) }
     ];
   } else if (park && park.viewAlbum >= 0) {
     stats = [
-      { label: '剩余贴纸', value: String(stickers) },
+      { label: '剩余泡泡贴纸', value: String(stickers) },
       { label: '收藏册', value: albumCount + ' 张' },
       { label: '当前', value: (park.viewAlbum + 1) + '/' + Math.max(1, albumCount) }
     ];
   } else {
     stats = [
-      { label: '剩余贴纸', value: String(stickers) },
+      { label: '剩余泡泡贴纸', value: String(stickers) },
       { label: '已收藏', value: albumCount + ' 张' },
       { label: '当前页', value: ((park && park.albumPage) || 0) + 1 + '/' + ((park && park.albumPageCount) || 1) }
     ];
@@ -729,9 +931,13 @@ function draw(now) {
 
   if (screen === 'home') {
     var homeInfo = logic.homeStatus(record, config, now);
+    homeInfo.tagline = homeTagline(now);
     homeInfo.highlightWall = record.cleared === 0 && !record.visitedWall;
     homeInfo.mascotImg = rankMascotImg;
     homeInfo.mascotImgs = rankMascotImgs;
+    homeInfo.endlessOn = logic.endlessUnlocked(config, record.cleared);
+    homeInfo.endlessBest = record.endlessBest || 0;
+    homeInfo.endlessLine = '连爆分 ' + fmtNum(record.endlessBest || 0) + ' · 无限戳不限时';
     var home = render.drawHome(
       ctx, sys.width, sys.height, theme,
       homeInfo,
@@ -806,23 +1012,35 @@ function draw(now) {
         : (mode === 'park' ? buildParkHud(now)
           : (mode === 'wall' ? buildWallHud() : buildEndlessHud())));
     var hud = render.drawHud(ctx, sys.width, theme, hudInfo, sys.safeTop, sys.menuButton);
-    buttons.push({ rect: hud.levelButton, action: 'stages' });
-    if (hud.skinButton) buttons.push({ rect: hud.skinButton, action: 'stages' });
-    if (hud.backButton) buttons.push({ rect: hud.backButton, action: 'wall-done' });
-    if (hud.playButton) buttons.push({ rect: hud.playButton, action: 'go-play' });
-    if (hud.dailyButton) buttons.push({ rect: hud.dailyButton, action: 'home' });
+    // 排行榜覆盖期间屏蔽底层 HUD 按钮，避免遮挡/穿透误触
+    if (screen !== 'board') {
+      buttons.push({ rect: hud.levelButton, action: 'stages' });
+      if (hud.skinButton) buttons.push({ rect: hud.skinButton, action: 'stages' });
+      if (hud.backButton) buttons.push({ rect: hud.backButton, action: 'wall-done' });
+      if (hud.playButton) buttons.push({ rect: hud.playButton, action: 'go-play' });
+      if (hud.homeButton) buttons.push({ rect: hud.homeButton, action: 'endless-home' });
+      if (hud.rankButton) buttons.push({ rect: hud.rankButton, action: 'endless-rank' });
+      if (hud.dailyButton) buttons.push({ rect: hud.dailyButton, action: 'home' });
+    }
 
     render.drawQuote(ctx, sys.width, sys.height, theme, quote, now);
     if (screen !== 'stages' && screen !== 'board' && !modal) {
       var hintText = '';
-      if (mode === 'play') hintText = (stageState && (stageState.rule.hint || stageState.stage.brief)) || '看准同色 · 一戳全爆 · 限时通关';
+      var stuck = false;
+      if (mode === 'play') {
+        hintText = (stageState && (stageState.rule.hint || stageState.stage.brief)) || '看准同色 · 一戳全爆 · 限时通关';
+        if (failStreak >= 3 && stageState && stageState.stage.level === failStageLevel) {
+          hintText = stuckTip(stageState.stage.rule);
+          stuck = true;
+        }
+      }
       else if (mode === 'relax') hintText = '放松戳，不计进度';
       else if (mode === 'park') {
         hintText = park && park.kind === 'burst' ? '手指按住屏幕，一直按到爆开'
           : (park && park.kind === 'pop' ? '手指点破飘上来的泡泡'
             : (park && park.kind === 'drag' ? '手指按住泡泡，拖进光圈' : '手指按住屏幕，松手泡泡飞走'));
       }
-      if (hintText) render.drawHint(ctx, sys.width, sys.height, theme, sys.safeBottom, hintText);
+      if (hintText) render.drawHint(ctx, sys.width, sys.height, theme, sys.safeBottom, hintText, stuck, now, stuck ? failStreak : 0);
     }
   }
 
@@ -837,16 +1055,26 @@ function draw(now) {
     }, sys.safeTop, sys.safeBottom, sys.menuButton);
     buttons.push({ rect: panel.backButton, action: 'back' });
     if (panel.wallButton) buttons.push({ rect: panel.wallButton, action: 'wall' });
-    if (panel.endlessButton) buttons.push({ rect: panel.endlessButton, action: 'endless' });
   }
 
   if (screen === 'board') {
     var board = render.drawLeaderboard(ctx, sys.width, sys.height, theme, {
       score: record.score || 0,
       rankName: logic.rankInfo(record.score, config).name,
-      canvas: platform.getOpenDataContextCanvas()
+      canvas: platform.getOpenDataContextCanvas(),
+      tab: boardTab,
+      nationalRows: nationalRows,
+      nationalStatus: nationalStatus,
+      endlessRows: endlessRows,
+      endlessStatus: endlessRankStatus,
+      endlessBest: record.endlessBest || 0,
+      onlyEndless: boardTab === 'endless'
     }, sys.safeTop, sys.safeBottom, sys.menuButton);
-    buttons.push({ rect: board.backButton, action: 'back' });
+    boardPanelRect = board.panelRect;
+    buttons.push({ rect: board.backButton, action: 'board-close' });
+    buttons.push({ rect: board.closeButton, action: 'board-close' });
+    if (board.tabs.friend) buttons.push({ rect: board.tabs.friend, action: 'board-tab-friend' });
+    if (board.tabs.national) buttons.push({ rect: board.tabs.national, action: 'board-tab-national' });
   }
 
   if (mode === 'wall' && !modal && screen === 'wall' && park) {
@@ -883,7 +1111,7 @@ function draw(now) {
       });
       if (canOfferStickerAd()) {
         var adBtn = { x: sys.width / 2 - 96, y: btnY - 88, w: 192, h: 40 };
-        render.drawButton(ctx, theme, adBtn, '看广告领3张贴纸', 'primary');
+        render.drawButton(ctx, theme, adBtn, '看广告领3张泡泡贴纸', 'primary');
         buttons.push({ rect: adBtn, action: 'wall-ad' });
       }
       // 四个操作按钮等宽铺满一行，避免左侧挤成一团、中间留一大块空白
@@ -1033,9 +1261,14 @@ function onTap(x, y) {
         var lb = config.leaderboard || {};
         if (!lb.enabled) return;
         platform.postRankScore(lb.dir, lb.key, record.score || 0);
+        boardTab = 'friend';
+        boardFromHome = true;
+        boardFromEndless = false;
+        loadNationalRank();
         screen = 'board';
         return;
       }
+      if (homeAct === 'home-endless') { startEndless(); return; }
       if (homeAct === 'home-play') { startStage(record.cleared); return; }
       return;
     }
@@ -1047,6 +1280,13 @@ function onTap(x, y) {
     for (var k = 0; k < buttons.length; k++) {
       if (hit(buttons[k].rect, x, y)) {
         var a = buttons[k].action;
+        if (a === 'board-close') { closeBoard(); return; }
+        if (a === 'board-tab-friend') { boardTab = 'friend'; return; }
+        if (a === 'board-tab-national') {
+          boardTab = 'national';
+          if (!nationalRows && nationalStatus !== 'loading') loadNationalRank();
+          return;
+        }
         if (a === 'back') {
           screen = mode;
           // 失败后返回：不静默重开本关，重新给出「重试 / 看广告复活」的选择
@@ -1060,12 +1300,16 @@ function onTap(x, y) {
           }
           return;
         }
-        if (a === 'endless') { startEndless(); return; }
         if (a === 'go-play') { startStage(record.cleared); return; }
         if (a === 'wall') { wallFromHome = false; saveWall(); startWall(); return; }
         if (a === 'wall-done') { leaveWall(); return; }
         return;
       }
+    }
+    // 点排行榜面板外遮罩也能关闭
+    if (screen === 'board' && boardPanelRect && !hit(boardPanelRect, x, y)) {
+      closeBoard();
+      return;
     }
     return;
   }
@@ -1075,20 +1319,41 @@ function onTap(x, y) {
     if (hit(buttons[b].rect, x, y)) {
       var act = buttons[b].action;
       if (act === 'stages') {
-        // 无尽模式离开前先结算：积分翻倍入口不硬塞，点不点都行
-        if (mode === 'endless') leaveEndlessSummary('next', '继续闯关', 'stages', '关卡进度');
+        // 无尽模式离开前先结算：主按钮对齐点击意图，且一律可返回无尽
+        if (mode === 'endless') leaveEndlessSummary('stages', '关卡进度', 'back-endless', '返回无尽');
         else screen = 'stages';
         return;
       }
       if (act === 'skins') { screen = 'stages'; return; }
       if (act === 'home') {
-        if (mode === 'endless') { leaveEndlessSummary('next', '继续闯关', 'home', '回首页'); return; }
+        if (mode === 'endless') { leaveEndlessSummary('home', '回首页', 'back-endless', '返回无尽'); return; }
         startHome();
         return;
       }
       if (act === 'go-play') {
         if (mode === 'endless') { leaveEndlessSummary('next', '继续闯关', 'back-endless', '返回无尽'); return; }
         startStage(record.cleared);
+        return;
+      }
+      if (act === 'endless-rank') {
+        // 无尽榜入口只在无尽界面：先同步本局最高连爆分，再打开专属单榜
+        syncEndlessBest();
+        boardTab = 'endless';
+        boardFromEndless = true;
+        boardFromHome = false;
+        loadEndlessRank();
+        screen = 'board';
+        return;
+      }
+      if (act === 'endless-home') {
+        // 无尽界面「返回」：直接回首页，同步最高连爆分与无尽榜成绩
+        syncEndlessBest();
+        persistScore();
+        var ec = (config.leaderboard && config.leaderboard.endless) || {};
+        if (ec.enabled && record.endlessBest > 0) {
+          platform.cloudRankSubmit(ec.collection, record.endlessBest, record.nickname || '泡泡玩家', function () {});
+        }
+        startHome();
         return;
       }
       if (act === 'wall-done') { leaveWall(); return; }
@@ -1106,7 +1371,7 @@ function onTap(x, y) {
           saveWall();
         } else {
           skinTip = {
-            text: '还差 ' + (shape.need - park.stickers) + ' 张贴纸解锁「' + shape.name + '」',
+            text: '还差 ' + (shape.need - park.stickers) + ' 张泡泡贴纸解锁「' + shape.name + '」',
             born: now,
             duration: 1800
           };
@@ -1173,17 +1438,17 @@ function onTap(x, y) {
   if (!result || result.count === 0) return;
 
   var rare = logic.specialFromPop(result.bubbles);
-  if (rare.gifts) {
-    // 泡泡贴纸藏在礼物泡泡里，出现频率已调低；超出上限自动折成积分
+  if (rare.gifts && mode !== 'endless') {
+    // 泡泡贴纸藏在礼物泡泡里，出现频率已调低；超出上限自动折成积分（无尽模式只计连爆分，不派贴纸）
     var grant = logic.grantStickers(record, rare.gifts, config);
-    if (grant.overflowScore > 0) skinTip = { text: '贴纸已满，折成积分 +' + grant.overflowScore, born: now, duration: 1800 };
+    if (grant.overflowScore > 0) skinTip = { text: '泡泡贴纸已满，折成积分 +' + grant.overflowScore, born: now, duration: 1800 };
     else skinTip = { text: '泡泡贴纸 +' + grant.added, born: now, duration: 1400 };
     saveRecord();
   }
   if (rare.gold) {
     slowUntil = now + ((config.rare && config.rare.slowMs) || 1600);
-    logic.addScore(record, logic.goldScore(config), config);
-    skinTip = { text: '金泡泡！慢动作 · 积分 +' + logic.goldScore(config), born: now, duration: 1400 };
+    if (mode !== 'endless') logic.addScore(record, logic.goldScore(config), config);
+    skinTip = { text: mode === 'endless' ? '金泡泡！慢动作' : ('金泡泡！慢动作 · 积分 +' + logic.goldScore(config)), born: now, duration: 1400 };
   }
 
   platform.vibrateShort();
@@ -1194,10 +1459,9 @@ function onTap(x, y) {
   if (result.count > 1) {
     combos.push({ x: bubble.x, y: bubble.y, combo: result.count, born: now, duration: 900 });
     platform.playCombo(result.count);
-    // 积分：连爆按阶梯给分（2-3连+1 / 4-6连+2 / 7-9连+3 / 10连+5），闯关/无尽/解压都算
+    // 积分：连爆按阶梯给分（2-3连+1 / 4-6连+2 / 7-9连+3 / 10连+5）；无尽模式只算连爆分，不计入积分与段位
     var gain = logic.comboScore(result.count, config);
-    if (gain > 0) logic.addScore(record, gain, config);
-    if (mode === 'endless') endlessGain += gain;
+    if (gain > 0 && mode !== 'endless') logic.addScore(record, gain, config);
     // 新手第一次 4 连爆：重震动 + 大特效（表现层强化，不改玩法）
     if (result.count >= 4 && !record.feltBigCombo) {
       record.feltBigCombo = true;
@@ -1228,11 +1492,18 @@ function update(now, dt) {
   checkSeason(now);
   if (rewardFx && now - rewardFx.born >= rewardFx.duration) {
     rewardFx = null;
-    modal = pendingModal;
-    pendingModal = null;
+    if (pendingModal) {
+      modal = pendingModal;
+      pendingModal = null;
+      pendingAutoNext = null;
+    } else if (pendingAutoNext) {
+      // 普通关无打断自动进下一关：钩子已在中间演出里读完，不再叠加任何提示
+      pendingAutoNext = null;
+      startStage(record.cleared);
+    }
   }
   if (rewardFx) return;
-  if (!modal && pendingSeasonModal) {
+  if (!modal && pendingSeasonModal && screen !== 'board') {
     modal = pendingSeasonModal;
     pendingSeasonModal = null;
   }
@@ -1329,9 +1600,10 @@ module.exports = {
   getInfo: currentInfo,
   getActiveTheme: activeTheme,
   getRankInfo: function () { return logic.rankInfo(record.score, config); },
-  getEndlessGain: function () { return endlessGain; },
+  getEndlessBest: function () { return record.endlessBest || 0; },
   getStageGain: function () { return stageGain; },
   getSkinTip: function () { return skinTip; },
+  getFailStreak: function () { return failStreak; },
   getQuote: function () { return quote; },
   getModal: function () { return modal; },
   getButtons: function () { return buttons; },

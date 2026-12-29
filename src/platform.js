@@ -265,6 +265,65 @@ function getOpenDataContextCanvas() {
   }
 }
 
+// ============ 全国排行榜（云开发数据库） ============
+
+var cloudRankDocIds = {};  // 各榜单集合里当前用户的文档 _id，用于高亮「我」
+
+/** 上报我的积分到全国榜集合（按 _openid 唯一，需集合权限「所有用户可读，仅创建者可写」） */
+function cloudRankSubmit(collection, score, nickname, done) {
+  var cb = typeof done === 'function' ? done : noop;
+  if (!isWx || !wx.cloud || !wx.cloud.database || !collection) { cb(null); return; }
+  try {
+    var col = wx.cloud.database().collection(collection);
+    var data = {
+      score: Math.max(0, Math.floor(Number(score) || 0)),
+      nickname: nickname || '泡泡玩家',
+      updatedAt: Date.now()
+    };
+    col.limit(1).get({
+      success: function (res) {
+        var doc = (res && res.data && res.data[0]) || null;
+        if (doc && doc._id) {
+          cloudRankDocIds[collection] = doc._id;
+          col.doc(doc._id).update({ data: data, success: function () { cb(null); }, fail: function (e) { cb(e); } });
+        } else {
+          col.add({
+            data: data,
+            success: function (r) { cloudRankDocIds[collection] = r && r._id ? r._id : null; cb(null); },
+            fail: function (e) { cb(e); }
+          });
+        }
+      },
+      fail: function (e) { cb(e); }
+    });
+  } catch (e) { cb(e); }
+}
+
+/** 拉取全国榜前 N 名（需集合权限允许所有用户可读；失败时静默降级） */
+function cloudRankFetch(collection, limit, done) {
+  var cb = typeof done === 'function' ? done : noop;
+  if (!isWx || !wx.cloud || !wx.cloud.database || !collection) { cb(null, null); return; }
+  try {
+    wx.cloud.database().collection(collection)
+      .orderBy('score', 'desc')
+      .limit(Math.max(1, Math.min(50, Number(limit) || 30)))
+      .get({
+        success: function (res) {
+          var list = (res && res.data) || [];
+          var rows = list.map(function (d) {
+            return {
+              nickname: d.nickname || '泡泡玩家',
+              score: Math.max(0, Math.floor(Number(d.score) || 0)),
+              isSelf: !!cloudRankDocIds[collection] && d._id === cloudRankDocIds[collection]
+            };
+          });
+          cb(null, rows);
+        },
+        fail: function (e) { cb(e, null); }
+      });
+  } catch (e) { cb(e, null); }
+}
+
 // ============ 微信云开发存档（按 openid 自动隔离） ============
 
 var cloudDocId = null; // 当前用户云端存档文档 _id，加载后缓存，写入时直接 update
@@ -507,6 +566,8 @@ module.exports = {
   setUserScore: setUserScore,
   postRankScore: postRankScore,
   getOpenDataContextCanvas: getOpenDataContextCanvas,
+  cloudRankSubmit: cloudRankSubmit,
+  cloudRankFetch: cloudRankFetch,
   cloudInit: cloudInit,
   cloudLoad: cloudLoad,
   cloudSave: cloudSave,

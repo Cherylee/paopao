@@ -1,6 +1,6 @@
 /**
  * 全局配置：闯关模式——16 种独特玩法、每关一套主题视觉、每 5 关解压、通关 12 关解锁无尽。
- * 闯关线在 60 关收束（5 章×12 关），之后主打无尽模式刷积分；积分决定 8 段位泡泡等级。
+ * 闯关线在 60 关收束（5 章×12 关），之后主打无尽模式刷积分；积分决定 36 阶（12 档×3 小阶）泡泡等级，永恒泡后无限成长。
  * 泡泡外形（皮肤）每局随机切换；主题背景仍随关卡轮换。
  */
 
@@ -198,23 +198,79 @@ module.exports = {
     dailySteps: [3, 5, 8]
   },
 
-  /** 8 段位泡泡等级：按累计积分解锁，min 为进入该段位的积分门槛；emblem 是专属泡泡徽章图腾（王座系命名，升级欲望优先） */
+  /**
+   * 36 阶泡泡等级：12 大档（生灵泡）× 每档 Ⅰ/Ⅱ/Ⅲ 小阶。
+   * 每个对象是一「小阶」，min 为进入该小阶的累计积分门槛；tier 是大档索引(0-11)，
+   * step 是该档内的小阶(0-2)；emblem 沿用 8 档皇冠图腾（按 tier 就近取用，见 logic.rankInfo）。
+   * 第 12 档「永恒泡」之后进入无限成长：永恒泡 Ⅱ/Ⅲ/Ⅳ… 每 13000 分一阶，上不封顶。
+   * 门槛按对数增长校准，让每一小阶约「玩 1~2 天升一级」，约 3 个月走完 12 档。
+   */
   ranks: [
-    { name: '青铜泡', min: 0, badge: '#B07B4F', emblem: 'ring', line: '每颗泡泡，都是往上爬的第一步' },
-    { name: '白银泡', min: 400, badge: '#AFC3CF', emblem: 'twin', line: '水银般顺滑，连爆越来越稳' },
-    { name: '黄金泡', min: 1000, badge: '#F0B13C', emblem: 'star', line: '金光在手，高分就在下一局' },
-    { name: '铂金泡', min: 2000, badge: '#7FD8C9', emblem: 'gem', line: '铂金的含金量，全是手速' },
-    { name: '钻石泡', min: 3500, badge: '#6FC3DF', emblem: 'facet', line: '又硬又闪，实力藏不住' },
-    { name: '星耀泡', min: 5500, badge: '#9B7BD8', emblem: 'sparkle', line: '星光加身，指尖已封神' },
-    { name: '王者泡', min: 8500, badge: '#E2574C', emblem: 'crown', line: '王者段位，全服都认识你' },
-    { name: '传奇泡泡王', min: 13000, badge: '#F5C542', emblem: 'crownStar', line: '泡泡之巅，只属于传奇' }
+    { name: '萌芽泡', min: 0,    tier: 0, step: 0, badge: '#B07B4F', emblem: 'ring', line: '刚冒头的小泡泡，从这里出发' },
+    { name: '萌芽泡', min: 80,   tier: 0, step: 1, badge: '#B07B4F', emblem: 'ring', line: '一点点长大，稳住节奏' },
+    { name: '萌芽泡', min: 180,  tier: 0, step: 2, badge: '#B07B4F', emblem: 'ring', line: '嫩芽破土，准备更上一层' },
+    { name: '水灵泡', min: 300,  tier: 1, step: 0, badge: '#AFC3CF', emblem: 'twin', line: '水灵灵，连爆越来越顺滑' },
+    { name: '水灵泡', min: 440,  tier: 1, step: 1, badge: '#AFC3CF', emblem: 'twin', line: '水银般顺滑，手感上来了' },
+    { name: '水灵泡', min: 600,  tier: 1, step: 2, badge: '#AFC3CF', emblem: 'twin', line: '流水不争先，争的是不断爆' },
+    { name: '萤火泡', min: 780,  tier: 2, step: 0, badge: '#F0B13C', emblem: 'star', line: '夜里会发光的小泡泡' },
+    { name: '萤火泡', min: 980,  tier: 2, step: 1, badge: '#F0B13C', emblem: 'star', line: '微光成炬，高分就在下一局' },
+    { name: '萤火泡', min: 1200, tier: 2, step: 2, badge: '#F0B13C', emblem: 'star', line: '萤火渐明，照亮前路' },
+    { name: '精灵泡', min: 1450, tier: 3, step: 0, badge: '#7FD8C9', emblem: 'gem', line: '灵动的小精灵，指尖起舞' },
+    { name: '精灵泡', min: 1720, tier: 3, step: 1, badge: '#7FD8C9', emblem: 'gem', line: '身手更敏捷，连爆更从容' },
+    { name: '精灵泡', min: 2020, tier: 3, step: 2, badge: '#7FD8C9', emblem: 'gem', line: '精灵之姿，初露锋芒' },
+    { name: '星尘泡', min: 2350, tier: 4, step: 0, badge: '#6FC3DF', emblem: 'facet', line: '身上落满星尘，开始闪耀' },
+    { name: '星尘泡', min: 2710, tier: 4, step: 1, badge: '#6FC3DF', emblem: 'facet', line: '星尘汇聚，实力藏不住' },
+    { name: '星尘泡', min: 3100, tier: 4, step: 2, badge: '#6FC3DF', emblem: 'facet', line: '璀璨星光，已渐入佳境' },
+    { name: '月华泡', min: 3520, tier: 5, step: 0, badge: '#9B7BD8', emblem: 'sparkle', line: '温柔的月光，也有力量' },
+    { name: '月华泡', min: 3970, tier: 5, step: 1, badge: '#9B7BD8', emblem: 'sparkle', line: '月华流转，越战越稳' },
+    { name: '月华泡', min: 4450, tier: 5, step: 2, badge: '#9B7BD8', emblem: 'sparkle', line: '清辉满身，静水流深' },
+    { name: '银河泡', min: 4960, tier: 6, step: 0, badge: '#7FB7E8', emblem: 'sparkle', line: '浩瀚银河，尽在指尖' },
+    { name: '银河泡', min: 5500, tier: 6, step: 1, badge: '#7FB7E8', emblem: 'sparkle', line: '星河滚烫，你是理想' },
+    { name: '银河泡', min: 6070, tier: 6, step: 2, badge: '#7FB7E8', emblem: 'sparkle', line: '银河璀璨，已成高手' },
+    { name: '极光泡', min: 6670, tier: 7, step: 0, badge: '#8ECFCB', emblem: 'sparkle', line: '极光加身，绚烂夺目' },
+    { name: '极光泡', min: 7300, tier: 7, step: 1, badge: '#8ECFCB', emblem: 'sparkle', line: '光影流转，指尖封神' },
+    { name: '极光泡', min: 7960, tier: 7, step: 2, badge: '#8ECFCB', emblem: 'sparkle', line: '极光之下，无人能挡' },
+    { name: '神话泡', min: 8650, tier: 8, step: 0, badge: '#E2574C', emblem: 'crown', line: '走进传说，成为神话' },
+    { name: '神话泡', min: 9370, tier: 8, step: 1, badge: '#E2574C', emblem: 'crown', line: '神话之名，全服见证' },
+    { name: '神话泡', min: 10120, tier: 8, step: 2, badge: '#E2574C', emblem: 'crown', line: '传说已至，传奇不远' },
+    { name: '凤凰泡', min: 10900, tier: 9, step: 0, badge: '#F5A65B', emblem: 'crown', line: '涅槃重生，浴火归来' },
+    { name: '凤凰泡', min: 11710, tier: 9, step: 1, badge: '#F5A65B', emblem: 'crown', line: '凤翼展开，势不可挡' },
+    { name: '凤凰泡', min: 12550, tier: 9, step: 2, badge: '#F5A65B', emblem: 'crown', line: '百鸟朝凤，独占鳌头' },
+    { name: '青龙泡', min: 13420, tier: 10, step: 0, badge: '#4FA8C9', emblem: 'crownStar', line: '青龙现世，四方震动' },
+    { name: '青龙泡', min: 14320, tier: 10, step: 1, badge: '#4FA8C9', emblem: 'crownStar', line: '龙腾四海，天下无双' },
+    { name: '青龙泡', min: 15250, tier: 10, step: 2, badge: '#4FA8C9', emblem: 'crownStar', line: '青龙在天，俯视众生' },
+    { name: '永恒泡', min: 16210, tier: 11, step: 0, badge: '#F5C542', emblem: 'crownStar', line: '从这一刻起，没有尽头' },
+    { name: '永恒泡', min: 17200, tier: 11, step: 1, badge: '#F5C542', emblem: 'crownStar', line: '永恒之光，泡泡之巅' },
+    { name: '永恒泡', min: 18220, tier: 11, step: 2, badge: '#F5C542', emblem: 'crownStar', line: '你已抵达，传说之顶' }
   ],
 
-  /** 闯关线终点：60 关收束 = 5 章 × 12 关；通关后主打无尽刷积分 */
+  /** 永恒泡之后的无限成长：每 rankInfinite.stepScore 分进一阶「永恒泡 Ⅱ/Ⅲ/Ⅳ…」，上不封顶 */
+  rankInfinite: { stepScore: 13000 },
+
+  /**
+   * 无限关卡 + 章节轮回：
+   * 关卡不再封顶，每 chapterSize 关 = 1 章；通关满一章且集星达标即可「转生」进入下一章。
+   * chapterSize=60（沿用 5 章×12 关节奏），章节名循环。难度由 stageScale.maxLoop 封顶，后期不无限加码。
+   */
   endgame: {
-    totalLevels: 60,
-    chapterSize: 12,
-    chapterNames: ['初识泡泡', '色彩进阶', '连爆高手', '消除大师', '泡泡传奇']
+    totalLevels: 0,          // 0 = 无限关卡，不再收束；>0 才封顶（向后兼容旧逻辑）
+    chapterSize: 60,         // 每 60 关 = 1 章 = 1 次转生
+    chapterNames: ['初识泡泡', '色彩进阶', '连爆高手', '消除大师', '泡泡传奇'],
+    // 星级评价：每关 1~3 星，按剩余时间与连爆次数
+    stars: {
+      // 时间分（1~3）：剩余时间占时限比例越高越好
+      timeRatio: [0.25, 0.5],   // 剩余 ≥50% 时限 = 3星，≥25% = 2星，否则 1星
+      // 连爆分（1~3）：最大连爆数
+      comboStar: [4, 8]          // 最大连爆 ≥8 = 3星，≥4 = 2星，否则 1星
+    },
+    // 转生门槛：首章需集星满 rebirth.baseStar（满分 3×60=180），每章 +10，封顶满分
+    rebirth: {
+      baseStar: 150,
+      starStep: 10,
+      maxStar: 180,
+      bonusScoreCap: 0.30,   // 永久积分加成封顶 +30%
+      bonusScoreStep: 0.05   // 每次转生 +5%
+    }
   },
 
   /** 月度赛季：仅当月通关 60 关后，次月重置关卡进度回第 1 关；积分/段位永不重置 */
@@ -281,7 +337,7 @@ module.exports = {
     slowMs: 1600,
     slowFactor: 0.38
   },
-  rewardFxMs: 1400,
+  rewardFxMs: 1100,
 
   /** 每天打开可领一次贴纸，用来拼形状、第二天再回来 */
   daily: { stickerReward: 3 },
@@ -328,11 +384,17 @@ module.exports = {
   doubleOffer: { chance: 0.28, minGap: 4, minLevel: 3 },
 
   /**
-   * 微信好友排行榜（开放数据域）：上报 key 与目录。
-   * enabled=false 时隐藏首页入口，等用户量起来再开；分数仍持续上报，
-   * 这样开箱就有历史数据，不用重新攒。
+   * 泡泡排行榜：好友榜走微信开放数据域，全国榜与无尽榜走云开发数据库。
+   * enabled=true 时在首页等级卡显示「泡泡排行榜」入口，仅「好友榜 / 全国榜」双页签；
+   * 无尽排行榜是无尽界面专属单榜，由无尽顶栏「无尽榜 ›」进入，不放首页。
+   * 全国榜需在云开发控制台建 global_rank 集合，无尽榜建 endless_rank 集合，
+   * 权限均设为「所有用户可读，仅创建者可写」，否则自动降级为只显示自己分数的提示，不影响好友榜。
    */
-  leaderboard: { key: 'score', dir: 'openDataContext', enabled: false },
+  leaderboard: {
+    key: 'score', dir: 'openDataContext', enabled: true,
+    national: { enabled: true, collection: 'global_rank', limit: 30 },
+    endless: { enabled: true, collection: 'endless_rank', limit: 30 }
+  },
 
   /**
    * 微信云开发存档：按 openid 隔离，换手机 / 删小程序 / 清缓存都不丢档。

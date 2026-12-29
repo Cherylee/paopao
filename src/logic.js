@@ -423,9 +423,10 @@ function chainScore(count, config) {
 /** 新建成绩记录：积分决定段位，skin 保留旧档兼容字段（不再使用） */
 function createRecord() {
   return {
-    cleared: 0, score: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue',
+    cleared: 0, score: 0, endlessBest: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue',
     dailyDate: '', dailyStreak: 0, feltBigCombo: false, visitedWall: false, lastDoubleOffer: -1,
-    seasonMonth: '', clearedMonth: '', monthBadges: 0, updatedAt: 0
+    seasonMonth: '', clearedMonth: '', monthBadges: 0, updatedAt: 0,
+    stars: {}, rebirth: 0
   };
 }
 
@@ -551,14 +552,16 @@ function homeStatus(record, config, now) {
   var finished = stageFinished(r.cleared, config);
   var stage = stageDef(config, r.cleared || 0);
   var rank = rankInfo(r.score, config);
+  var chapter = chapterInfo(r.cleared || 0, config);
+  var rebirth = rebirthCount(r.cleared || 0, config);
   var wallLine = wallCount > 0
     ? ('墙上还有 ' + wallCount + ' 张，形状还没拼完')
     : (albumCount > 0
       ? ('墙上是空的，收藏册里有 ' + albumCount + ' 个形状')
-      : '还没有形状，领了贴纸就能开始拼');
+      : '还没有形状，领了泡泡贴纸就能开始拼');
   var stickerLine = stickers > 0
-    ? ('手头还有 ' + stickers + ' 张贴纸')
-    : (canClaim ? '先领今日贴纸，再去拼形状' : '闯关点开礼物泡泡，还能再收集');
+    ? ('手头还有 ' + stickers + ' 张泡泡贴纸')
+    : (canClaim ? '先领今日泡泡贴纸，再去拼形状' : '闯关点开礼物泡泡，还能再收集');
   return {
     canClaim: canClaim,
     reward: reward,
@@ -571,15 +574,17 @@ function homeStatus(record, config, now) {
     score: rank.score,
     rank: rank,
     finished: finished,
+    chapter: chapter.chapter,
+    rebirth: rebirth,
     dailyLine: canClaim
-      ? ('今天可领 ' + reward + ' 张贴纸 +' + dailyScoreBonus(r, config) + ' 积分')
-      : (streak > 1 ? ('今日已领，连续 ' + streak + ' 天') : '今日贴纸已领'),
+      ? ('今天可领 ' + reward + ' 张泡泡贴纸 +' + dailyScoreBonus(r, config) + ' 积分')
+      : (streak > 1 ? ('今日已领，连续 ' + streak + ' 天') : '今日泡泡贴纸已领'),
     wallLine: wallLine,
     stickerLine: stickerLine,
     leaderboardOn: !!(config.leaderboard && config.leaderboard.enabled),
     stageLine: finished
       ? ('闯关已全部通关 · 共 ' + ((config.endgame && config.endgame.totalLevels) || 60) + ' 关')
-      : ((r.cleared || 0) > 0 ? ('下一关 · 第 ' + stage.level + ' 关') : '从第 1 关开始'),
+      : ((r.cleared || 0) > 0 ? ('下一关 · 第 ' + chapter.chapter + ' 章 · 第 ' + stage.level + ' 关') : '从第 1 关开始'),
     playLabel: finished ? '进入无尽模式' : ((r.cleared || 0) > 0 ? ('继续第 ' + stage.level + ' 关') : '开始闯关')
   };
 }
@@ -636,9 +641,18 @@ function normalizeRecord(raw) {
   var paintColor = typeof r.paintColor === 'string' && r.paintColor ? r.paintColor : 'blue';
   var dailyDate = typeof r.dailyDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.dailyDate) ? r.dailyDate : '';
   var dailyStreak = Math.max(0, Math.floor(Number(r.dailyStreak) || 0));
+  // 星级存档：{ level: 1~3 } 映射，兼容缺失
+  var stars = {};
+  if (r.stars && typeof r.stars === 'object') {
+    Object.keys(r.stars).forEach(function (k) {
+      var v = Math.round(Number(r.stars[k]));
+      if (isFinite(v) && v >= 1 && v <= 3) stars[k] = v;
+    });
+  }
   return {
     cleared: cleared,
     score: score,
+    endlessBest: Math.max(0, Math.floor(Number(r.endlessBest) || 0)),
     skin: skin,
     relaxPopped: relaxPopped,
     stickers: stickers,
@@ -654,6 +668,8 @@ function normalizeRecord(raw) {
     seasonMonth: typeof r.seasonMonth === 'string' && /^\d{4}-\d{2}$/.test(r.seasonMonth) ? r.seasonMonth : '',
     clearedMonth: typeof r.clearedMonth === 'string' && /^\d{4}-\d{2}$/.test(r.clearedMonth) ? r.clearedMonth : '',
     monthBadges: Math.max(0, Math.floor(Number(r.monthBadges) || 0)),
+    stars: stars,
+    rebirth: Math.max(0, Math.floor(Number(r.rebirth) || 0)),
     updatedAt: Math.max(0, Number(r.updatedAt) || 0)
   };
 }
@@ -720,7 +736,20 @@ function levelInfo(cleared, config) {
   return { level: level, cleared: c, title: title };
 }
 
-/** 累计积分 → 段位信息：段位名、专属文案、徽章色、到下一段位的进度(0~1) */
+/** 阿拉伯数字 0/1/2 → 罗马数字 Ⅰ/Ⅱ/Ⅲ（小阶展示） */
+function romanStep(n) {
+  return ['Ⅰ', 'Ⅱ', 'Ⅲ'][Math.max(0, Math.min(2, Math.floor(Number(n) || 0)))] || 'Ⅰ';
+}
+
+/** 无限成长阶数 → 罗马数字字符（Ⅰ 起，超过 12 转阿拉伯），用于「永恒泡 Ⅱ/Ⅲ/Ⅳ…」 */
+function romanNumeral(n) {
+  if (n < 1) return '';
+  var chars = ['Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ', 'Ⅵ', 'Ⅶ', 'Ⅷ', 'Ⅸ', 'Ⅹ', 'Ⅺ', 'Ⅻ'];
+  if (n <= chars.length) return chars[n - 1];
+  return String(n);
+}
+
+/** 累计积分 → 段位信息：36 阶（12 档×3 小阶）+ 永恒泡之后的无限成长 */
 function rankInfo(score, config) {
   var ranks = (config && config.ranks) || [];
   var s = Math.max(0, Math.floor(Number(score) || 0));
@@ -728,22 +757,61 @@ function rankInfo(score, config) {
   for (var i = 0; i < ranks.length; i++) {
     if (s >= (ranks[i].min || 0)) idx = i;
   }
-  var cur = ranks[idx] || { name: '青铜泡', min: 0, badge: '#B07B4F', emblem: 'ring', line: '' };
-  var next = ranks[idx + 1] || null;
-  var progress = 0;
-  if (next) progress = Math.max(0, Math.min(1, (s - cur.min) / (next.min - cur.min)));
-  else progress = 1;
+  var cur = ranks[idx] || { name: '萌芽泡', min: 0, tier: 0, step: 0, badge: '#B07B4F', emblem: 'ring', line: '' };
+  var top = ranks[ranks.length - 1] || cur;
+  var infStep = (config && config.rankInfinite && config.rankInfinite.stepScore) || 13000;
+
+  // 超过最后一档「永恒泡 Ⅲ」后进入无限成长：永恒泡 Ⅱ/Ⅲ/Ⅳ… 每 infStep 分一阶
+  var infinite = false;
+  var infN = 0;
+  if (idx >= ranks.length - 1 && s >= (top.min || 0)) {
+    infN = Math.max(0, Math.floor((s - (top.min || 0)) / infStep));
+    if (infN > 0) infinite = true;
+  }
+
+  var stepLabel, displayName, next, toNext, progress;
+  if (infinite) {
+    // 无限：名称为「永恒泡 Ⅱ/Ⅲ/Ⅳ…」（Ⅰ 为最后一档本身，从 Ⅱ 起）
+    displayName = '永恒泡 ' + romanNumeral(infN + 1);
+    stepLabel = romanNumeral(infN + 1);
+    next = '永恒泡 ' + romanNumeral(infN + 2);
+    var curInf = (top.min || 0) + infN * infStep;
+    toNext = Math.max(0, (curInf + infStep) - s);
+    progress = Math.max(0, Math.min(1, (s - curInf) / infStep));
+  } else {
+    var nextRank = ranks[idx + 1] || null;
+    stepLabel = romanStep(cur.step);
+    // 档首阶（step 0）显示纯档名；同档升到 Ⅱ/Ⅲ 才带罗马数字尾缀
+    displayName = cur.name + (cur.step > 0 ? (' ' + stepLabel) : '');
+    // 大档首阶（step 0）展示纯档名，档内升阶才带 Ⅰ/Ⅱ/Ⅲ 尾缀；下一阶是新的档则显示到该档进度
+    if (!nextRank) {
+      // 已在最高档「永恒泡 Ⅲ」，尚未进入无限：显示满进度
+      next = null; toNext = 0; progress = 1;
+    } else {
+      var isSameTier = nextRank.tier === cur.tier;
+      next = isSameTier ? (nextRank.name + ' ' + romanStep(nextRank.step)) : nextRank.name;
+      toNext = Math.max(0, nextRank.min - s);
+      progress = Math.max(0, Math.min(1, (s - cur.min) / (nextRank.min - cur.min)));
+    }
+  }
+
   return {
     index: idx,
-    name: cur.name,
+    tier: cur.tier,
+    step: cur.step,
+    stepLabel: stepLabel,
+    name: displayName,
+    baseName: cur.name,
     badge: cur.badge,
     emblem: cur.emblem || 'ring',
     line: cur.line || '',
     score: s,
-    next: next ? next.name : null,
-    nextMin: next ? next.min : null,
-    toNext: next ? Math.max(0, next.min - s) : 0,
-    progress: progress
+    next: next,
+    nextMin: next ? (infinite ? ((top.min || 0) + (infN + 1) * infStep) : (ranks[idx + 1] ? ranks[idx + 1].min : null)) : null,
+    toNext: toNext,
+    progress: progress,
+    infinite: infinite,
+    infLevel: infinite ? infN + 1 : 0
   };
 }
 
@@ -794,32 +862,111 @@ function stageClearScore(config) {
   return Math.max(0, Math.floor(Number(config && config.scoreRule && config.scoreRule.perStage) || 10));
 }
 
-/** 章节信息：60 关 = 5 章 × 12 关 */
-function chapterInfo(cleared, config) {
+/**
+ * 通关星级评价（1~3 星）：按剩余时间比例 + 本关最大连爆数综合。
+ * 规则：时间星（剩余≥timeRatio[1]→3星，≥timeRatio[0]→2星，否则1星）+ 连爆星（≥comboStar[1]→3星，≥comboStar[0]→2星，否则1星）。
+ * 最终星 = 时间星与连爆星的平均（四舍五入，至少 1 星）。
+ */
+function stageStars(stageState, config) {
+  var opts = (config && config.endgame && config.endgame.stars) || {};
+  var timeRatio = opts.timeRatio || [0.25, 0.5];
+  var comboStar = opts.comboStar || [4, 8];
+  var rule = (stageState && stageState.rule) || {};
+  var timeLimit = rule.timeLimit || 0;
+  var startedAt = (stageState && stageState.startedAt) || 0;
+  var now = (stageState && stageState.now) || Date.now();
+  // 时间星：无时限的关卡（keepChain 等）直接给满时间星
+  var timeStar = 3;
+  if (timeLimit > 0) {
+    var remain = Math.max(0, timeLimit - (now - startedAt));
+    var ratio = timeLimit > 0 ? remain / timeLimit : 0;
+    timeStar = ratio >= timeRatio[1] ? 3 : ratio >= timeRatio[0] ? 2 : 1;
+  }
+  // 连爆星：本关最大连爆数
+  var game = (stageState && stageState.game) || {};
+  var maxCombo = Math.max(0, Math.round(Number(game.maxCombo) || 0));
+  var combo = maxCombo >= comboStar[1] ? 3 : maxCombo >= comboStar[0] ? 2 : 1;
+  var total = Math.max(1, Math.round((timeStar + combo) / 2));
+  return { stars: total, timeStar: timeStar, comboStar: combo, maxCombo: maxCombo, remainRatio: timeLimit > 0 ? (Math.max(0, timeLimit - (now - startedAt)) / timeLimit) : 1 };
+}
+
+/** 转生次数（已完整通关的章数） */
+function rebirthCount(cleared, config) {
   var eg = (config && config.endgame) || {};
-  var total = Math.max(1, Math.floor(Number(eg.totalLevels) || 60));
-  var size = Math.max(1, Math.floor(Number(eg.chapterSize) || 12));
-  var names = eg.chapterNames || [];
-  var level = Math.max(1, Math.round(Number(cleared) || 0) + 1);
-  var chapter = Math.min(Math.ceil(total / size), Math.ceil(Math.min(level, total) / size));
+  var size = Math.max(1, Math.floor(Number(eg.chapterSize) || 60));
+  return Math.floor(Math.max(0, Math.round(Number(cleared) || 0)) / size);
+}
+
+/** 当前章集星门槛（首章 baseStar，每章 +starStep，封顶 maxStar） */
+function rebirthStarGoal(rebirth, config) {
+  var r = (config && config.endgame && config.endgame.rebirth) || {};
+  var base = Math.max(1, Math.round(Number(r.baseStar) || 150));
+  var step = Math.max(0, Math.round(Number(r.starStep) || 10));
+  var cap = Math.max(base, Math.round(Number(r.maxStar) || 180));
+  return Math.min(cap, base + rebirth * step);
+}
+
+/** 集齐一章内 star 总和（record.stars 为 { level: stars } 映射） */
+function chapterStarSum(record, chapter, config) {
+  var eg = (config && config.endgame) || {};
+  var size = Math.max(1, Math.floor(Number(eg.chapterSize) || 60));
+  var start = chapter * size + 1;
+  var end = (chapter + 1) * size;
+  var stars = (record && record.stars) || {};
+  var sum = 0;
+  for (var lv = start; lv <= end; lv++) {
+    sum += Math.max(0, Math.min(3, Math.round(Number(stars[lv]) || 0)));
+  }
+  return sum;
+}
+
+/** 通关后转生奖励：皮肤名 + 称号 + 积分加成（按转生次数） */
+function rebirthReward(rebirth, config) {
+  var r = (config && config.endgame && config.endgame.rebirth) || {};
+  var step = Math.max(0, Number(r.bonusScoreStep) || 0.05);
+  var cap = Math.max(0, Number(r.bonusScoreCap) || 0.30);
+  var bonus = Math.min(cap, rebirth * step);
+  var skins = ['轮回·青', '轮回·紫', '轮回·金', '轮回·虹', '轮回·曜', '轮回·极'];
+  var titles = ['轮回者', '二周目', '三转高手', '四转达人', '五转宗师', '六转传奇'];
+  var idx = Math.min(rebirth - 1, skins.length - 1);
   return {
-    chapter: chapter,
-    chapters: Math.ceil(total / size),
-    size: size,
-    total: total,
-    name: names[chapter - 1] || ('第 ' + chapter + ' 章'),
-    done: Math.max(0, Math.min(total, Math.round(Number(cleared) || 0)))
+    rebirth: rebirth,
+    skin: skins[Math.max(0, idx)],
+    title: rebirth > titles.length ? ('第 ' + rebirth + ' 转') : titles[Math.max(0, idx)],
+    bonus: bonus,
+    bonusPct: Math.round(bonus * 100)
   };
 }
 
-/** 闯关线是否已通关（到 60 关终点收束） */
+/** 章节信息：无限关卡下每 chapterSize 关 = 1 章，章节名循环 */
+function chapterInfo(cleared, config) {
+  var eg = (config && config.endgame) || {};
+  var size = Math.max(1, Math.floor(Number(eg.chapterSize) || 60));
+  var names = eg.chapterNames || [];
+  var total = Math.floor(Number(eg.totalLevels) || 0);  // 0 = 无限关卡
+  var level = Math.max(1, Math.round(Number(cleared) || 0) + 1);
+  // 无限模式：章数随关卡无限增长；封顶模式（totalLevels>0）章数有限
+  var chapter = Math.floor((level - 1) / size) + 1;
+  var totalChapters = total > 0 ? Math.ceil(total / size) : Infinity;
+  return {
+    chapter: chapter,
+    chapters: totalChapters,
+    size: size,
+    total: total,
+    name: names[(chapter - 1) % names.length] || ('第 ' + chapter + ' 章'),
+    done: Math.max(0, Math.round(Number(cleared) || 0))
+  };
+}
+
+/** 闯关线是否已通关：totalLevels=0 表示无限关卡，永不 finished */
 function stageFinished(cleared, config) {
   var eg = (config && config.endgame) || {};
-  var total = Math.max(1, Math.floor(Number(eg.totalLevels) || 60));
+  var total = Math.max(0, Math.floor(Number(eg.totalLevels) || 0));
+  if (total <= 0) return false; // 无限关卡
   return Math.round(Number(cleared) || 0) >= total;
 }
 
-/** 是否还能开闯关（未到 60 关终点） */
+/** 是否还能开闯关（无限关卡恒为 true） */
 function canStartStage(cleared, config) {
   return !stageFinished(cleared, config);
 }
@@ -894,13 +1041,15 @@ function roundStages(config, cleared) {
   var stages = (config && config.stages) || [];
   var n = stages.length || 12;
   var eg = (config && config.endgame) || {};
-  var total = Math.max(n, Math.floor(Number(eg.totalLevels) || 60));
+  var total = Math.max(0, Math.floor(Number(eg.totalLevels) || 0));
   var level = Math.max(1, Math.round(Number(cleared) || 0) + 1);
-  var loop = Math.floor((Math.min(level, total) - 1) / n);
+  // 无限模式：展示当前章节内 60 关（从本章第 1 关到本章末）；封顶模式：到 totalLevels 为止
+  var upper = total > 0 ? total : (Math.floor((level - 1) / n) + 1) * n;
+  var loop = Math.floor((Math.min(level, upper) - 1) / n);
   var start = loop * n;
   return stages.map(function (st, i) {
     var lv = start + i + 1;
-    if (lv > total) return null;
+    if (lv > upper) return null;
     var def = stageDef(config, start + i);
     return { level: def.level, name: def.name, theme: def.theme, loop: def.loop, brief: def.brief };
   }).filter(function (st) { return !!st; });
@@ -1429,6 +1578,11 @@ module.exports = {
   comboScore: comboScore,
   goldScore: goldScore,
   stageClearScore: stageClearScore,
+  stageStars: stageStars,
+  rebirthCount: rebirthCount,
+  rebirthStarGoal: rebirthStarGoal,
+  chapterStarSum: chapterStarSum,
+  rebirthReward: rebirthReward,
   chapterInfo: chapterInfo,
   stageFinished: stageFinished,
   canStartStage: canStartStage,
