@@ -269,7 +269,20 @@ function getOpenDataContextCanvas() {
 
 var cloudRankDocIds = {};  // 各榜单集合里当前用户的文档 _id，用于高亮「我」
 
-/** 上报我的积分到全国榜集合（按 _openid 唯一，需集合权限「所有用户可读，仅创建者可写」） */
+/** 读取本地缓存的排行榜 openid（云开发会自动为每条记录注入 _openid） */
+function cloudRankOpenId(collection) {
+  try { return wx.getStorageSync('cloud_rank_openid_' + collection) || ''; } catch (e) { return ''; }
+}
+function rememberCloudRankOpenId(collection, oid) {
+  if (!oid) return;
+  try { wx.setStorageSync('cloud_rank_openid_' + collection, oid); } catch (e) {}
+}
+
+/**
+ * 上报我的积分到榜单集合（按 _openid 唯一，需集合权限「读取全部数据，修改本人数据 [READONLY]」）
+ * 注意：必须按 _openid 精确过滤自己的文档，不能 limit(1).get() 随便取一条——
+ * 否则在 READONLY 权限下会读到别人的文档并 update 失败，导致除首个用户外谁都上不了榜。
+ */
 function cloudRankSubmit(collection, score, nickname, done) {
   var cb = typeof done === 'function' ? done : noop;
   if (!isWx || !wx.cloud || !wx.cloud.database || !collection) { cb(null); return; }
@@ -280,22 +293,60 @@ function cloudRankSubmit(collection, score, nickname, done) {
       nickname: nickname || '泡泡玩家',
       updatedAt: Date.now()
     };
-    col.limit(1).get({
-      success: function (res) {
-        var doc = (res && res.data && res.data[0]) || null;
-        if (doc && doc._id) {
-          cloudRankDocIds[collection] = doc._id;
-          col.doc(doc._id).update({ data: data, success: function () { cb(null); }, fail: function (e) { cb(e); } });
-        } else {
-          col.add({
-            data: data,
-            success: function (r) { cloudRankDocIds[collection] = r && r._id ? r._id : null; cb(null); },
-            fail: function (e) { cb(e); }
+    var openid = cloudRankOpenId(collection);
+    if (openid) {
+      col.where({ _openid: openid }).limit(1).get({
+        success: function (res) {
+          var doc = (res && res.data && res.data[0]) || null;
+          if (doc && doc._id) {
+            cloudRankDocIds[collection] = doc._id;
+            col.doc(doc._id).update({ data: data, success: function () { cb(null); }, fail: function (e) { cb(e); } });
+          } else {
+            col.add({
+              data: data,
+              success: function (r) { cloudRankDocIds[collection] = r && r._id ? r._id : null; cb(null); },
+              fail: function (e) { cb(e); }
+            });
+          }
+        },
+        fail: function (e) { cb(e); }
+      });
+    } else {
+      // 首次上报：新增自己的记录后读回自动注入的 _openid 并缓存，后续即可精确匹配
+      col.add({
+        data: data,
+        success: function (r) {
+          var id = r && r._id;
+          cloudRankDocIds[collection] = id || null;
+          if (!id) { cb(null); return; }
+          col.doc(id).get({
+            success: function (res) {
+              var oid = res && res.data && res.data._openid;
+              if (!oid) { cb(null); return; }
+              rememberCloudRankOpenId(collection, oid);
+              // 若此前上报过但 openid 缓存丢失，清理同 openid 的旧记录，避免一人多条
+              col.where({ _openid: oid }).get({
+                success: function (all) {
+                  var list = (all && all.data) || [];
+                  var dups = list.filter(function (d) { return d._id && d._id !== id; });
+                  var pending = dups.length;
+                  if (!pending) { cb(null); return; }
+                  dups.forEach(function (d) {
+                    col.doc(d._id).remove({
+                      success: function () { if (--pending === 0) cb(null); },
+                      fail: function () { if (--pending === 0) cb(null); }
+                    });
+                  });
+                },
+                fail: function () { cb(null); }
+              });
+            },
+            fail: function () { cb(null); }
           });
-        }
-      },
-      fail: function (e) { cb(e); }
-    });
+        },
+        fail: function (e) { cb(e); }
+      });
+    }
   } catch (e) { cb(e); }
 }
 
@@ -310,11 +361,13 @@ function cloudRankFetch(collection, limit, done) {
       .get({
         success: function (res) {
           var list = (res && res.data) || [];
+          var myOpenId = cloudRankOpenId(collection);
           var rows = list.map(function (d) {
             return {
               nickname: d.nickname || '泡泡玩家',
               score: Math.max(0, Math.floor(Number(d.score) || 0)),
-              isSelf: !!cloudRankDocIds[collection] && d._id === cloudRankDocIds[collection]
+              isSelf: (!!myOpenId && !!d._openid && d._openid === myOpenId)
+                || (!!cloudRankDocIds[collection] && d._id === cloudRankDocIds[collection])
             };
           });
           cb(null, rows);
