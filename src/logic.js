@@ -427,7 +427,7 @@ function createRecord() {
     dailyDate: '', dailyStreak: 0, feltBigCombo: false, visitedWall: false, lastDoubleOffer: -1,
     seasonMonth: '', clearedMonth: '', monthBadges: 0, updatedAt: 0,
     stars: {}, rebirth: 0,
-    itemDate: '', itemClaimDate: '', itemAdDate: '', emergencyDate: '',
+    itemDate: '', itemClaimDate: '', itemAdDate: '', emergencyDate: '', stickerAdDate: '',
     emergencyGiven: false, items: { time: 0, ease: 0, hint: 0 }
   };
 }
@@ -589,6 +589,18 @@ function claimDailyItem(record, id, config, now) {
   if (!record || itemStatus(record, config, now).canClaim === false) return false;
   if (!giveItem(record, id, config)) return false;
   record.itemClaimDate = dayKey(now);
+  return true;
+}
+
+/** 看广告领贴纸：每日限 1 次，跨自然日自动重置 */
+function canClaimStickerAd(record, now) {
+  return !record || record.stickerAdDate !== dayKey(now);
+}
+
+/** 记录今日已看过贴纸广告；返回 false 表示今天已用过 */
+function markStickerAdClaimed(record, now) {
+  if (!record || !canClaimStickerAd(record, now)) return false;
+  record.stickerAdDate = dayKey(now);
   return true;
 }
 
@@ -811,6 +823,7 @@ function normalizeRecord(raw) {
     itemClaimDate: validDayKey(r.itemClaimDate),
     itemAdDate: validDayKey(r.itemAdDate),
     emergencyDate: validDayKey(r.emergencyDate),
+    stickerAdDate: validDayKey(r.stickerAdDate),
     emergencyGiven: !!r.emergencyGiven,
     items: normalizeItemBag(r.items),
     updatedAt: Math.max(0, Number(r.updatedAt) || 0)
@@ -1943,6 +1956,8 @@ module.exports = {
   dayKey: dayKey,
   canClaimDaily: canClaimDaily,
   claimDaily: claimDaily,
+  canClaimStickerAd: canClaimStickerAd,
+  markStickerAdClaimed: markStickerAdClaimed,
   syncItemDay: syncItemDay,
   itemStatus: itemStatus,
   giveItem: giveItem,

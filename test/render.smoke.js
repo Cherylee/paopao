@@ -577,4 +577,22 @@ assert.strictEqual(mascotRotates(5000, 0), 0, '播完不循环');
 assert.strictEqual(mascotRotates(800, null), 0, '未传入场时刻时不摇摆（兼容旧调用）');
 ok('首页形象入场一次性摇摆，播完静止不循环');
 
+// 首页泡泡形象可点：点击/闲置时传入新的 homeEnterAt 即可重播晃动
+function homeMascotButton() {
+  var c = new Proxy({
+    measureText: function (s) { return { width: String(s).length * 12 }; },
+    createLinearGradient: function () { return gradient; },
+    createRadialGradient: function () { return gradient; }
+  }, {
+    get: function (obj, prop) { if (prop in obj) return obj[prop]; return function () {}; },
+    set: function (obj, prop, value) { obj[prop] = value; return true; }
+  });
+  var rank = { name: '精灵泡', tier: 3, step: 0, stepLabel: 'Ⅰ', badge: '#D1698C', score: 1529, progress: 0.4 };
+  return render.drawHome(c, 390, 844, theme, { playLabel: '继续第 1 关', rank: rank }, 20, 0, null)
+    .buttons.filter(function (b) { return b.action === 'mascot-wiggle'; })[0];
+}
+var mb = homeMascotButton();
+assert.ok(mb && mb.rect.w > 40 && mb.rect.h > 40, '首页形象有可点击的晃动区域');
+ok('首页泡泡形象支持点击晃动');
+
 console.log('\n渲染冒烟测试全部通过（' + pass + ' 项）');

@@ -388,8 +388,12 @@ tapButton('wall-ad');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getPark().stickers, 3, '看完广告领到3张贴纸');
 assert.ok(!game.getButtons().some(function (b) { return b.action === 'wall-ad'; }), '领到贴纸后收起广告按钮');
+game.getPark().stickers = 0;
+clock += 20; game.step(clock, 16);
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'wall-ad'; }), '同日贴纸再次用完不再出现广告按钮');
 tapButton('wall-done');
 clock += 20; game.step(clock, 16);
+clock += 86400000; // 隔天重置贴纸广告次数
 
 // 版面自检回归：贴纸耗尽即便漏掉显式同步，每帧自检也会重排，图鉴条带不压广告按钮
 game.getRecord().stickers = 4;
@@ -675,16 +679,26 @@ seasonClock += 20; game.step(seasonClock, 16);
 assert.strictEqual(game.getItems().bag.ease, 1, '广告解锁减负泡泡');
 assert.strictEqual(game.getItems().canAd, false, '广告道具每日限一次');
 assert.strictEqual(game.getDailyChip().dot, true, '还有贴纸未领时红点保留');
+assert.strictEqual(game.getDailyChip().label, '泡泡圈&今日任务', '未完成时胶囊保持今日任务文案');
 tapButton('supply-sticker');
 seasonClock += 20; game.step(seasonClock, 16);
 tapButton('supply-close');
 seasonClock += 20; game.step(seasonClock, 16);
 game.startStage(0);
 seasonClock += 20; game.step(seasonClock, 16);
-assert.strictEqual(game.getDailyChip().dot, false, '今日任务全部完成后红点消失');
-game.startHome();
+// 贴纸与道具都领完：广告道具不算任务，红点消失、点击胶囊直达首页
+assert.strictEqual(game.getItems().canAd, false, '广告道具已用完，不影响红点');
+assert.strictEqual(game.getDailyChip().dot, false, '今日贴纸与今日道具都领取后红点消失');
+assert.notStrictEqual(game.getDailyChip().label, '泡泡圈&今日任务', '全部完成后胶囊切换为轮换文案');
+tapButton('supply');
 seasonClock += 20; game.step(seasonClock, 16);
-assert.strictEqual(game.getScreen(), 'home', '关闭补给回首页');
+assert.strictEqual(game.getScreen(), 'home', '今日任务全部完成后点击胶囊直接进入首页');
+tapButton('home-play');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getScreen(), 'play', '再次进入闯关验证胶囊点击');
+tapButton('supply');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getScreen(), 'home', '闯关页胶囊完成后也直达首页');
 
 game.getRecord().cleared = 0;
 game.startStage(0);
@@ -714,6 +728,34 @@ assert.ok(game.getItems().bag.time <= 1, '使用后扣减道具库存');
 seasonClock += 86400000; game.step(seasonClock, 16);
 assert.strictEqual(game.getItems().total, 0, '隔天背包清空');
 assert.strictEqual(game.getItems().canClaim, true, '隔天免费领取重置');
+// 只领取今日贴纸、未领今日道具：红点仍在，点击胶囊弹今日补给
+game.startHome();
+seasonClock += 20; game.step(seasonClock, 16);
+tapButton('home-supply');
+seasonClock += 20; game.step(seasonClock, 16);
+tapButton('supply-sticker');
+seasonClock += 20; game.step(seasonClock, 16);
+tapButton('supply-close');
+seasonClock += 20; game.step(seasonClock, 16);
+game.startStage(0);
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getItems().canClaim, true, '今日道具仍未领取');
+assert.strictEqual(game.getDailyChip().dot, true, '今日道具未领时红点保留');
+assert.strictEqual(game.getDailyChip().label, '泡泡圈&今日任务', '只差今日道具时胶囊保持今日任务文案');
+tapButton('supply');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getScreen(), 'supply', '只差今日道具时点击胶囊弹出补给');
+tapButton('supply-pick-daily');
+seasonClock += 20; game.step(seasonClock, 16);
+var chooseTime2 = game.getButtons().filter(function (b) { return b.action === 'supply-choose' && b.id === 'time'; })[0];
+tap(chooseTime2.rect.x + chooseTime2.rect.w / 2, chooseTime2.rect.y + chooseTime2.rect.h / 2);
+seasonClock += 20; game.step(seasonClock, 16);
+tapButton('supply-close');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getDailyChip().dot, false, '领完今日道具后红点消失');
+game.getRecord().items = { time: 0, ease: 0, hint: 0 }; // 用掉道具，保证后续卡关引导场景背包为空
+game.startStage(0);
+seasonClock += 20; game.step(seasonClock, 16);
 for (var fl2 = 1; fl2 <= 5; fl2++) {
   var ss2 = game.getStageState();
   ss2.startedAt = seasonClock - ss2.rule.timeLimit - 2000;
@@ -772,6 +814,22 @@ nextComboRun(21000);
 forceBigPop(13);
 assert.strictEqual(game.getBigComboFx().count, 1, '间隔满 3 局后允许再次触发');
 assert.strictEqual(game.getRecord().feltBigCombo, true, '重震动冷却不改写新手存档标记');
+
+// 首页泡泡形象：点击即晃动，长时间停留无操作也自动晃动
+game.startHome();
+seasonClock += 20; game.step(seasonClock, 16);
+var wiggleBtn = game.getButtons().filter(function (b) { return b.action === 'mascot-wiggle'; })[0];
+assert.ok(wiggleBtn && wiggleBtn.rect.w > 40, '首页泡泡形象有可点区域');
+tapButton('mascot-wiggle');
+assert.strictEqual(game.getHomeWiggleAt(), seasonClock, '点击形象立即触发一次晃动');
+seasonClock += 5000; game.step(seasonClock, 16);
+assert.strictEqual(game.getHomeWiggleAt(), seasonClock - 5000, '闲置未满时不晃动');
+seasonClock += 13000; game.step(seasonClock, 16);
+assert.strictEqual(game.getHomeWiggleAt(), seasonClock, '首页长时间停留后形象自动晃动');
+seasonClock += 10000; tap(5, 5); // 用户有交互，重置闲置计时
+var idleBase = game.getHomeWiggleAt();
+seasonClock += 5000; game.step(seasonClock, 16);
+assert.strictEqual(game.getHomeWiggleAt(), idleBase, '用户近期有交互时不自动打扰');
 
 Date.now = realNow;
 console.log('入口集成测试通过（闯关 → 通关弹窗 → 下一关 → 失败重试 → 关卡页 → 解压关 → 无尽模式 → 存档 → 月度赛季 → 泡泡排行榜开关 → 收藏确认与管理隐藏）');

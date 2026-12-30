@@ -55,8 +55,12 @@ var DAILY_ALT_LABELS = [
   '泡泡圈&有惊喜', '泡泡圈&泡泡图鉴', '泡泡圈&去拼贴', '泡泡圈&逛一逛', '泡泡圈&新关卡'
 ];
 var dailyChipCurrent = null; // 本局展示的轮换文案
+/** 今日泡泡贴纸或今日道具还有未领取的，才算「今日任务未完成」 */
+function hasPendingDaily(now) {
+  return logic.canClaimDaily(record, now) || logic.itemStatus(record, config, now).canClaim;
+}
 function rollDailyChip(now) {
-  if (logic.canClaimDaily(record, now)) {
+  if (hasPendingDaily(now)) {
     dailyChipCurrent = null;
     return;
   }
@@ -67,15 +71,13 @@ function rollDailyChip(now) {
   dailyChipCurrent = pool[Math.floor(Math.random() * pool.length)];
 }
 function dailyChipLabel(now) {
-  var canSticker = logic.canClaimDaily(record, now);
-  var it = logic.itemStatus(record, config, now);
-  // 红点规则：贴纸 / 今日道具 / 广告道具仍有可领时亮，全部完成后消失
-  var dot = canSticker || it.canClaim || (it.canAd && platform.canShowRewarded(config.ads));
-  if (canSticker) {
-    return { label: '泡泡圈&今日任务', ready: true, dot: dot };
+  var pending = hasPendingDaily(now);
+  // 红点只跟随「今日泡泡贴纸」和「今日道具」，广告道具不计入
+  if (pending) {
+    return { label: '泡泡圈&今日任务', ready: true, dot: true };
   }
   if (!dailyChipCurrent) rollDailyChip(now);
-  return { label: dailyChipCurrent, ready: false, dot: dot };
+  return { label: dailyChipCurrent, ready: false, dot: false };
 }
 
 /** 首页副标题：未领固定引导领贴纸；已领后每次回首页随机一条关卡金句，避开上一条 */
@@ -152,7 +154,10 @@ cloud.bootstrap(record, function (merged) {
 });
 platform.onHide(function () { cloud.flush(record); });
 
-var homeEnterAt = Date.now(); // 进入首页时刻：用于等级形象一次性摇摆入场，播完静止
+var HOME_IDLE_WIGGLE_MS = 12000; // 首页无操作停留多久后，泡泡形象再自行晃动一下
+var HOME_IDLE_TOUCH_MS = 8000;   // 用户近期有交互时不打扰
+var homeEnterAt = Date.now();    // 最近一次形象摇摆时刻：入场 / 点击形象 / 闲置自动晃动
+var lastHomeTouchAt = Date.now();// 最近一次点击时刻，用于判断首页是否长时间闲置
 
 var rankMascotImg = null; // 首页段位 Q 版形象兜底单图
 var rankMascotImgs = [];  // 12 大档生灵泡专属形象，按 rank.tier 直接取用（0-based）
@@ -261,7 +266,9 @@ function hudMode() {
 
 function canOfferStickerAd() {
   return mode === 'wall' && park && park.kind === 'wall' && park.viewAlbum === -1
-    && park.stickers <= 0 && !parkLogic.wallFull(park) && platform.canShowRewarded(config.ads);
+    && park.stickers <= 0 && !parkLogic.wallFull(park)
+    && logic.canClaimStickerAd(record, Date.now())
+    && platform.canShowRewarded(config.ads);
 }
 
 function wallHint() {
@@ -1175,9 +1182,11 @@ function watchStickerAd() {
     }
     if (!park || park.kind !== 'wall') return;
     var n = Math.max(1, Math.round((config.ads && config.ads.stickerReward) || 3));
+    if (!logic.markStickerAdClaimed(record, Date.now())) return;
     var grant = logic.grantStickers(record, n, config);
     park.stickers += grant.added;
     saveWall();
+    saveRecord();
     refreshWall(-1);
     skinTip = grant.overflowScore > 0
       ? { text: '泡泡贴纸已满，折成积分 +' + grant.overflowScore, born: Date.now(), duration: 1800 }
@@ -1767,7 +1776,9 @@ function onPointerStart(x, y) {
       if (!wasFull && parkLogic.wallFull(park)) {
         skinTip = { text: '格子用完了，还可以改颜色或收藏', born: Date.now(), duration: 2000 };
       } else if (beforeStickers <= 0 && strokeAfter === 'paint' && placedAfter === beforePlaced) {
-        var tips = ['泡泡贴纸用完啦，可擦除重贴或看广告领取', '泡泡贴纸用完了，去闯关赢泡泡贴纸吧'];
+        var tips = canOfferStickerAd()
+          ? ['泡泡贴纸用完啦，可擦除重贴或看广告领取', '泡泡贴纸用完了，去闯关赢泡泡贴纸吧']
+          : ['泡泡贴纸用完啦，可擦除重贴继续拼', '泡泡贴纸用完了，去闯关赢泡泡贴纸吧'];
         skinTip = { text: tips[Math.floor(Math.random() * tips.length)], born: Date.now(), duration: 1800 };
       }
     }
@@ -1794,6 +1805,7 @@ function onPointerEnd(x, y) {
 
 function onTap(x, y) {
   var now = Date.now();
+  lastHomeTouchAt = now;
   platform.unlockAudio();
 
   if (rewardFx) return;
@@ -1848,6 +1860,7 @@ function onTap(x, y) {
         screen = 'board';
         return;
       }
+      if (homeAct === 'mascot-wiggle') { homeEnterAt = now; return; }
       if (homeAct === 'rank-help') { screen = 'rankhelp'; rankHelpTip = null; return; }
       if (homeAct === 'home-endless') { startEndless(); return; }
       if (homeAct === 'home-play') { startStage(record.cleared); return; }
@@ -1931,7 +1944,15 @@ function onTap(x, y) {
         else screen = 'stages';
         return;
       }
-      if (act === 'supply') { openSupply(mode); return; }
+      if (act === 'supply') {
+        // 今日贴纸与今日道具都领完：无红点，点击直接回首页；否则弹今日补给
+        if (dailyChipLabel(now).dot) openSupply(mode);
+        else {
+          if (mode === 'endless') syncEndlessBest();
+          startHome();
+        }
+        return;
+      }
       if (act === 'skins') { screen = 'stages'; return; }
       if (act === 'home') {
         if (mode === 'endless') { leaveEndlessSummary('home', '回首页', 'back-endless', '返回无尽'); return; }
@@ -2206,6 +2227,12 @@ function update(now, dt) {
     pendingSeasonModal = null;
   }
   if (modal) return;
+  // 首页长时间停留且用户没有操作时，让等级泡形象再轻轻晃一下
+  if (screen === 'home' &&
+      now - homeEnterAt >= HOME_IDLE_WIGGLE_MS &&
+      now - lastHomeTouchAt >= HOME_IDLE_TOUCH_MS) {
+    homeEnterAt = now;
+  }
   // 泡泡墙版面自检：贴纸耗尽/广告位出现/视口变化时重排，避免图鉴条带被广告与底栏压盖
   if (mode === 'wall' && screen === 'wall' && park && park.kind === 'wall') syncWallLayout();
   var stepDt = dt;
@@ -2311,6 +2338,7 @@ module.exports = {
   },
   getItems: function () { return logic.itemStatus(record, config, Date.now()); },
   getDailyChip: function () { return dailyChipLabel(Date.now()); },
+  getHomeWiggleAt: function () { return homeEnterAt; },
   getRecord: function () { return record; },
   getSupplyPick: function () { return supplyPick; },
   getStageBoost: function () { return stageBoost; },

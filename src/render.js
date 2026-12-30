@@ -1756,7 +1756,7 @@ function mixRankColor(hex, lighten, t) {
  * 段位 Q 版漫画形象：白色奶萌小泡泡，墨线描边 + 睫毛大眼 + 张嘴笑 + 斜线腮红，
  * 头顶戴银色三尖皇冠（银渐变 + 圆珠 + 冰蓝宝石）。不按段位染色，避免发灰。
  */
-var RANK_WOBBLE_MS = 2400; // 首页形象入场一次性摇摆时长，播完静止不循环
+var RANK_WOBBLE_MS = 2400; // 每次形象摇摆时长（入场/点击/闲置触发），播完静止不循环
 
 function drawRankMascot(ctx, cx, cy, r, rank, img, enterAt, now) {
   // 入场一次性左右摇摆：以底部为轴衰减摆动，约 3 个来回后归位静止
@@ -2079,6 +2079,12 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
     var mascotR = 30 * compact;
     var mascotCy = top + 62 + 10 + 1.42 * mascotR;
     drawRankMascot(ctx, width / 2, mascotCy, mascotR, data.rank, data.mascotImgs || data.mascotImg, data.homeEnterAt, t);
+    // 形象本身可点：点击触发一次左右晃动（与闲置自动晃动共用 homeEnterAt）
+    var mascotW = mascotR * 2.5;
+    buttons.push({
+      rect: { x: width / 2 - mascotW / 2 - 8, y: mascotCy - mascotR * 1.42, w: mascotW + 16, h: mascotW },
+      action: 'mascot-wiggle'
+    });
 
     var rankCardY = Math.round(mascotCy + 1.08 * mascotR + 6);
     var rankCardH = Math.round(118 * compact);

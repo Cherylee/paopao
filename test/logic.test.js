@@ -795,4 +795,16 @@ test('道具降难度：加时 / 减负 / 点睛只改当局参数', function ()
   assert.ok(boosted.rule.timeLimit > logic.createStage(config, 0, FIELD, seededRng(1), 1000, false).rule.timeLimit);
 });
 
+test('看广告领贴纸：每日限 1 次、隔天重置、存档保留', function () {
+  var r = logic.normalizeRecord({});
+  var d1 = new Date(2026, 11, 30, 9, 0).getTime();
+  var d2 = d1 + 86400000;
+  assert.strictEqual(logic.canClaimStickerAd(r, d1), true);
+  assert.strictEqual(logic.markStickerAdClaimed(r, d1), true);
+  assert.strictEqual(logic.canClaimStickerAd(r, d1 + 3600000), false, '同日不能重复看广告领贴纸');
+  assert.strictEqual(logic.markStickerAdClaimed(r, d1 + 3600000), false);
+  assert.strictEqual(logic.canClaimStickerAd(r, d2), true, '隔天恢复');
+  assert.strictEqual(logic.normalizeRecord(r).stickerAdDate, logic.dayKey(d1), '存档规范化保留日期');
+});
+
 console.log('\n' + pass + ' 项逻辑测试通过');
