@@ -753,6 +753,9 @@ seasonClock += 20; game.step(seasonClock, 16);
 tapButton('supply-close');
 seasonClock += 20; game.step(seasonClock, 16);
 assert.strictEqual(game.getDailyChip().dot, false, '领完今日道具后红点消失');
+assert.strictEqual(game.getItems().canAd, true, '广告道具仍未看');
+assert.strictEqual(logic.homeStatus(game.getRecord(), config, seasonClock).supplyDot, false,
+  '首页补给卡红点同样不受广告道具影响');
 game.getRecord().items = { time: 0, ease: 0, hint: 0 }; // 用掉道具，保证后续卡关引导场景背包为空
 game.startStage(0);
 seasonClock += 20; game.step(seasonClock, 16);

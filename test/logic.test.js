@@ -771,6 +771,17 @@ test('道具：每日三选一、广告限 1 次、隔天清空', function () {
   assert.strictEqual(logic.normalizeRecord(r).items.time, 0, '存档规范化保留道具字段');
 });
 
+test('首页补给红点：只跟随今日贴纸与今日道具，不看广告道具', function () {
+  var r = logic.normalizeRecord({});
+  var d1 = new Date(2026, 11, 30, 9, 0).getTime();
+  assert.strictEqual(logic.homeStatus(r, config, d1).supplyDot, true, '初始有任务时亮红点');
+  assert.strictEqual(logic.claimDaily(r, config, d1), 3);
+  assert.strictEqual(logic.homeStatus(r, config, d1).supplyDot, true, '只差今日道具时仍亮红点');
+  assert.strictEqual(logic.claimDailyItem(r, 'time', config, d1), true);
+  assert.strictEqual(logic.itemStatus(r, config, d1).canAd, true, '广告道具仍可看');
+  assert.strictEqual(logic.homeStatus(r, config, d1).supplyDot, false, '贴纸与道具领完后不受广告道具影响，红点消失');
+});
+
 test('道具：首次卡关送应急道具，之后只引导领取', function () {
   var r = logic.normalizeRecord({});
   var d1 = new Date(2026, 11, 30, 9, 0).getTime();

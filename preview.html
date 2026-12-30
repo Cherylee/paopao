@@ -1397,7 +1397,8 @@ function homeStatus(record, config, now) {
     reward: reward,
     streak: streak,
     items: items,
-    supplyDot: canClaim || items.canClaim || (items.canAd && config.ads && config.ads.enabled),
+    // 红点只跟随今日泡泡贴纸与今日道具，广告道具不计入
+    supplyDot: canClaim || items.canClaim,
     stickers: stickers,
     wallCount: wallCount,
     albumCount: albumCount,
