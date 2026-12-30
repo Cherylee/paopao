@@ -68,33 +68,53 @@ function softGain(c, peak, start, dur) {
   return gain;
 }
 
-/** 主路径：Web Audio 合成一声柔和「啵」 */
-function popWeb(c, when) {
+/** 合成单个正弦音符（带低通与柔和包络） */
+function tone(c, when, freqFrom, freqTo, dur, peak, cutoff, attack) {
   var osc = c.createOscillator();
   var filter = c.createBiquadFilter();
-  var gain = softGain(c, 0.16 * volume(), when, 0.12);
+  var gain = c.createGain();
+  var atk = attack || 0.008;
   osc.type = 'sine';
-  osc.frequency.setValueAtTime(460, when);
-  osc.frequency.exponentialRampToValueAtTime(180, when + 0.11);
+  osc.frequency.setValueAtTime(freqFrom, when);
+  if (freqTo && freqTo !== freqFrom) {
+    osc.frequency.exponentialRampToValueAtTime(freqTo, when + dur * 0.85);
+  }
   filter.type = 'lowpass';
-  filter.frequency.setValueAtTime(1400, when);
+  filter.frequency.setValueAtTime(cutoff, when);
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), when + atk);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
   osc.connect(filter);
   filter.connect(gain);
   if (c.destination) gain.connect(c.destination);
   osc.start(when);
-  osc.stop(when + 0.14);
+  osc.stop(when + dur + 0.02);
+  return osc;
 }
 
-/** 主路径：Web Audio 合成连击提示音（五声音阶，随连击数升高但封顶） */
+/** 主路径：Web Audio 合成水润 Q 弹的「啵」——先上扬再回落 + 轻脆破裂点 + 柔和低音托底 */
+function popWeb(c, when) {
+  var v = volume();
+  var jitter = 0.94 + Math.random() * 0.12; // 每次音高微偏，连点不机械
+  // 气泡膜片张力释放：快速上扬到顶点再回落，是「啵」的核心听感
+  tone(c, when, 340 * jitter, 760 * jitter, 0.095, 0.135 * v, 2200, 0.006);
+  // 破裂瞬间的一点清脆气声，让起音更干净
+  tone(c, when, 1450 * jitter, 920 * jitter, 0.032, 0.042 * v, 2600, 0.003);
+  // 微弱低频托底，手感更饱满不飘
+  tone(c, when, 190 * jitter, 120 * jitter, 0.075, 0.038 * v, 700, 0.008);
+}
+
+/** 主路径：连爆提示音（双八度五声音阶，连爆越多层次越亮，仍保持温润不刺耳） */
 function comboWeb(c, when, count) {
-  var notes = [523.25, 587.33, 659.25, 783.99, 880.00]; // C5 D5 E5 G5 A5， pentatonic 不刺耳
+  var v = volume();
+  var notes = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51];
   var idx = Math.max(0, Math.min(count - 1, notes.length - 1));
   var f = notes[idx];
-  var dur = 0.20;
-  var gain = softGain(c, 0.11 * volume(), when, dur);
+  var dur = 0.22;
+  var gain = softGain(c, 0.095 * v, when, dur);
   var filter = c.createBiquadFilter();
   filter.type = 'lowpass';
-  filter.frequency.setValueAtTime(1800, when);
+  filter.frequency.setValueAtTime(2800, when);
 
   var o1 = c.createOscillator();
   o1.type = 'sine';
@@ -106,7 +126,7 @@ function comboWeb(c, when, count) {
   var g2 = c.createGain();
   o2.type = 'sine';
   o2.frequency.setValueAtTime(f * 1.5, when);
-  g2.gain.setValueAtTime(0.18, when);
+  g2.gain.setValueAtTime(0.16, when);
   o2.connect(g2);
   g2.connect(filter);
 
@@ -114,6 +134,20 @@ function comboWeb(c, when, count) {
   if (c.destination) gain.connect(c.destination);
   o1.start(when); o2.start(when);
   o1.stop(when + dur + 0.02); o2.stop(when + dur + 0.02);
+
+  // 4 连起：错开 45ms 叠一颗高八度铃，连爆有了「往上跃」的爽感
+  if (count >= 4) {
+    tone(c, when + 0.045, f * 2, f * 2, 0.16, 0.042 * v, 3200, 0.006);
+  }
+  // 8 连起：低八度柔托底 + 第三颗短琶音，大爆更有分量
+  if (count >= 8) {
+    tone(c, when + 0.02, f / 2, f / 2, 0.24, 0.045 * v, 900, 0.012);
+    tone(c, when + 0.095, f * 1.25, f * 1.5, 0.14, 0.032 * v, 3000, 0.005);
+  }
+  // 14 连起：顶端再补一记亮铃，封顶大爆有奖励感
+  if (count >= 14) {
+    tone(c, when + 0.145, f * 2, f * 2.25, 0.18, 0.03 * v, 3400, 0.005);
+  }
 }
 
 /** 降级：用内联音频播放（浏览器 Audio / 微信 InnerAudioContext），失败静默 */

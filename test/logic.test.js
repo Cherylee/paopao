@@ -81,8 +81,10 @@ test('popColor：可见同色一起爆', function () {
   assert.ok(res.score > 0);
 });
 
-test('chainScore 连锁越多分越高', function () {
-  assert.ok(logic.chainScore(10, config) > logic.chainScore(2, config) * 4);
+test('chainScore 纯线性每颗5分，大连爆不再平方爆炸', function () {
+  assert.strictEqual(logic.chainScore(2, config), 10);
+  assert.strictEqual(logic.chainScore(10, config), 50);
+  assert.strictEqual(logic.chainScore(28, config), 140);
   assert.strictEqual(logic.chainScore(0, config), 0);
 });
 
@@ -749,6 +751,48 @@ test('createStage 解压关：纯戳无目标', function () {
   assert.ok(ss.rule.timeLimit > 0);
   assert.ok(!ss.rule.checkWin(ss.game, 2000));
   assert.ok(!ss.rule.checkFail(ss.game, 2000));
+});
+
+test('道具：每日三选一、广告限 1 次、隔天清空', function () {
+  var r = logic.normalizeRecord({});
+  var d1 = new Date(2026, 11, 30, 9, 0).getTime();
+  var d2 = d1 + 86400000;
+  assert.strictEqual(logic.itemStatus(r, config, d1).canClaim, true);
+  assert.strictEqual(logic.claimDailyItem(r, 'time', config, d1), true);
+  assert.strictEqual(logic.claimDailyItem(r, 'ease', config, d1), false, '每日免费只能领 1 次');
+  assert.strictEqual(r.items.time, 1);
+  assert.strictEqual(logic.claimAdItem(r, 'hint', config, d1), true);
+  assert.strictEqual(logic.claimAdItem(r, 'ease', config, d1), false, '广告每日只能解锁 1 次');
+  assert.strictEqual(logic.itemStatus(r, config, d1).total, 2);
+  assert.strictEqual(logic.syncItemDay(r, d2), true);
+  assert.strictEqual(logic.itemStatus(r, config, d2).total, 0, '隔天背包清空');
+  assert.strictEqual(logic.itemStatus(r, config, d2).canClaim, true);
+  assert.strictEqual(logic.itemStatus(r, config, d2).canAd, true);
+  assert.strictEqual(logic.normalizeRecord(r).items.time, 0, '存档规范化保留道具字段');
+});
+
+test('道具：首次卡关送应急道具，之后只引导领取', function () {
+  var r = logic.normalizeRecord({});
+  var d1 = new Date(2026, 11, 30, 9, 0).getTime();
+  var gift = logic.grantEmergencyItem(r, config, d1);
+  assert.ok(gift, '首次直接送应急道具');
+  assert.strictEqual(r.emergencyGiven, true);
+  assert.strictEqual(logic.grantEmergencyItem(r, config, d1 + 86400000), null, '第二天不再直接送');
+  assert.strictEqual(logic.itemStatus(r, config, d1 + 86400000).emergencyGiven, true);
+});
+
+test('道具降难度：加时 / 减负 / 点睛只改当局参数', function () {
+  var base = logic.stageDef(config, 0);
+  var time = logic.applyItemToStage(base, 'time', config);
+  assert.strictEqual(time.params.time, base.params.time + (config.items.timeBonus || 15));
+  var ease = logic.applyItemToStage(base, 'ease', config);
+  assert.ok(ease.params.count < base.params.count, '减负降低目标数');
+  var hint = logic.applyItemToStage(base, 'hint', config);
+  assert.strictEqual(hint.params.minPop, 1, '点睛把连爆门槛降到最低');
+  assert.ok(base.params.minPop > 1, '原关卡定义不被改写');
+  var boosted = logic.createStage(config, 0, FIELD, seededRng(1), 1000, false, 'time');
+  assert.strictEqual(boosted.stage.boost, 'time');
+  assert.ok(boosted.rule.timeLimit > logic.createStage(config, 0, FIELD, seededRng(1), 1000, false).rule.timeLimit);
 });
 
 console.log('\n' + pass + ' 项逻辑测试通过');

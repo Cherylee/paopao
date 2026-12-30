@@ -134,8 +134,8 @@ module.exports = {
 
   // 连锁得分：数量越多，单个泡泡的分值越高（解压/无尽展示用，闯关等级不再看分）
   score: {
-    perBubble: 10,
-    chainBonus: 0.3
+    perBubble: 5,   // 无尽连爆分：纯线性，每颗 5 分（屏上最多 28 颗，单次全屏连爆 140 分）
+    chainBonus: 0   // 取消连锁平方加成，避免点几下就上万
   },
 
   /**
@@ -386,6 +386,19 @@ module.exports = {
   /** 每天打开可领一次贴纸，用来拼形状、第二天再回来 */
   daily: { stickerReward: 3 },
 
+  /** 今日补给与降难度道具：每日免费三选一 1 个、看广告 1 个，隔天清空；同关连续失败 5 次触发兜底 */
+  items: {
+    failUnlock: 5,
+    ids: ['time', 'ease', 'hint'],
+    timeBonus: 15,
+    easeRatio: 0.8,
+    meta: {
+      time: { name: '加时泡泡', desc: '本关 +15 秒' },
+      ease: { name: '减负泡泡', desc: '目标少 20%' },
+      hint: { name: '点睛泡泡', desc: '连爆门槛最低' }
+    }
+  },
+
   /** 通关第 12 关解锁无尽模式（无限戳、用皮肤、随便玩） */
   endless: { unlockAt: 12 },
 
@@ -438,7 +451,9 @@ module.exports = {
     // 单机审核期间整体关闭：首页「泡泡排行榜」入口与无尽榜悬浮球自动隐藏（备案/资质就绪后改回 true 即恢复）
     key: 'score', dir: 'openDataContext', enabled: false,
     national: { enabled: false, collection: 'global_rank', limit: 30 },
-    endless: { enabled: false, collection: 'endless_rank', limit: 30 }
+    endless: { enabled: false, collection: 'endless_rank', limit: 30 },
+    // 图鉴排行榜：按收藏图鉴数量排名，入口是泡泡图鉴界面的侧边悬浮球
+    album: { enabled: false, collection: 'album_rank', limit: 30 }
   },
 
   /**
@@ -543,33 +558,53 @@ function softGain(c, peak, start, dur) {
   return gain;
 }
 
-/** 主路径：Web Audio 合成一声柔和「啵」 */
-function popWeb(c, when) {
+/** 合成单个正弦音符（带低通与柔和包络） */
+function tone(c, when, freqFrom, freqTo, dur, peak, cutoff, attack) {
   var osc = c.createOscillator();
   var filter = c.createBiquadFilter();
-  var gain = softGain(c, 0.16 * volume(), when, 0.12);
+  var gain = c.createGain();
+  var atk = attack || 0.008;
   osc.type = 'sine';
-  osc.frequency.setValueAtTime(460, when);
-  osc.frequency.exponentialRampToValueAtTime(180, when + 0.11);
+  osc.frequency.setValueAtTime(freqFrom, when);
+  if (freqTo && freqTo !== freqFrom) {
+    osc.frequency.exponentialRampToValueAtTime(freqTo, when + dur * 0.85);
+  }
   filter.type = 'lowpass';
-  filter.frequency.setValueAtTime(1400, when);
+  filter.frequency.setValueAtTime(cutoff, when);
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), when + atk);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
   osc.connect(filter);
   filter.connect(gain);
   if (c.destination) gain.connect(c.destination);
   osc.start(when);
-  osc.stop(when + 0.14);
+  osc.stop(when + dur + 0.02);
+  return osc;
 }
 
-/** 主路径：Web Audio 合成连击提示音（五声音阶，随连击数升高但封顶） */
+/** 主路径：Web Audio 合成水润 Q 弹的「啵」——先上扬再回落 + 轻脆破裂点 + 柔和低音托底 */
+function popWeb(c, when) {
+  var v = volume();
+  var jitter = 0.94 + Math.random() * 0.12; // 每次音高微偏，连点不机械
+  // 气泡膜片张力释放：快速上扬到顶点再回落，是「啵」的核心听感
+  tone(c, when, 340 * jitter, 760 * jitter, 0.095, 0.135 * v, 2200, 0.006);
+  // 破裂瞬间的一点清脆气声，让起音更干净
+  tone(c, when, 1450 * jitter, 920 * jitter, 0.032, 0.042 * v, 2600, 0.003);
+  // 微弱低频托底，手感更饱满不飘
+  tone(c, when, 190 * jitter, 120 * jitter, 0.075, 0.038 * v, 700, 0.008);
+}
+
+/** 主路径：连爆提示音（双八度五声音阶，连爆越多层次越亮，仍保持温润不刺耳） */
 function comboWeb(c, when, count) {
-  var notes = [523.25, 587.33, 659.25, 783.99, 880.00]; // C5 D5 E5 G5 A5， pentatonic 不刺耳
+  var v = volume();
+  var notes = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51];
   var idx = Math.max(0, Math.min(count - 1, notes.length - 1));
   var f = notes[idx];
-  var dur = 0.20;
-  var gain = softGain(c, 0.11 * volume(), when, dur);
+  var dur = 0.22;
+  var gain = softGain(c, 0.095 * v, when, dur);
   var filter = c.createBiquadFilter();
   filter.type = 'lowpass';
-  filter.frequency.setValueAtTime(1800, when);
+  filter.frequency.setValueAtTime(2800, when);
 
   var o1 = c.createOscillator();
   o1.type = 'sine';
@@ -581,7 +616,7 @@ function comboWeb(c, when, count) {
   var g2 = c.createGain();
   o2.type = 'sine';
   o2.frequency.setValueAtTime(f * 1.5, when);
-  g2.gain.setValueAtTime(0.18, when);
+  g2.gain.setValueAtTime(0.16, when);
   o2.connect(g2);
   g2.connect(filter);
 
@@ -589,6 +624,20 @@ function comboWeb(c, when, count) {
   if (c.destination) gain.connect(c.destination);
   o1.start(when); o2.start(when);
   o1.stop(when + dur + 0.02); o2.stop(when + dur + 0.02);
+
+  // 4 连起：错开 45ms 叠一颗高八度铃，连爆有了「往上跃」的爽感
+  if (count >= 4) {
+    tone(c, when + 0.045, f * 2, f * 2, 0.16, 0.042 * v, 3200, 0.006);
+  }
+  // 8 连起：低八度柔托底 + 第三颗短琶音，大爆更有分量
+  if (count >= 8) {
+    tone(c, when + 0.02, f / 2, f / 2, 0.24, 0.045 * v, 900, 0.012);
+    tone(c, when + 0.095, f * 1.25, f * 1.5, 0.14, 0.032 * v, 3000, 0.005);
+  }
+  // 14 连起：顶端再补一记亮铃，封顶大爆有奖励感
+  if (count >= 14) {
+    tone(c, when + 0.145, f * 2, f * 2.25, 0.18, 0.03 * v, 3400, 0.005);
+  }
 }
 
 /** 降级：用内联音频播放（浏览器 Audio / 微信 InnerAudioContext），失败静默 */
@@ -1087,7 +1136,9 @@ function createRecord() {
     cleared: 0, score: 0, endlessBest: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue',
     dailyDate: '', dailyStreak: 0, feltBigCombo: false, visitedWall: false, lastDoubleOffer: -1,
     seasonMonth: '', clearedMonth: '', monthBadges: 0, updatedAt: 0,
-    stars: {}, rebirth: 0
+    stars: {}, rebirth: 0,
+    itemDate: '', itemClaimDate: '', itemAdDate: '', emergencyDate: '',
+    emergencyGiven: false, items: { time: 0, ease: 0, hint: 0 }
   };
 }
 
@@ -1203,6 +1254,109 @@ function claimDaily(record, config, now) {
   return n;
 }
 
+/** 道具按自然日清空：隔天背包清零、免费领取与广告次数重置；emergencyGiven 永久记住是否送过应急道具 */
+function syncItemDay(record, now) {
+  if (!record) return false;
+  var today = dayKey(now);
+  if (record.itemDate === today) return false;
+  record.itemDate = today;
+  record.itemClaimDate = '';
+  record.itemAdDate = '';
+  record.emergencyDate = '';
+  record.items = { time: 0, ease: 0, hint: 0 };
+  return true;
+}
+
+function itemIds(config) {
+  var ids = (config && config.items && config.items.ids) || ['time', 'ease', 'hint'];
+  return Array.isArray(ids) && ids.length ? ids : ['time', 'ease', 'hint'];
+}
+
+function itemStatus(record, config, now) {
+  syncItemDay(record, now);
+  var bag = record.items || { time: 0, ease: 0, hint: 0 };
+  var total = 0;
+  itemIds(config).forEach(function (id) { total += Math.max(0, Number(bag[id]) || 0); });
+  return {
+    canClaim: record.itemClaimDate !== dayKey(now),
+    canAd: record.itemAdDate !== dayKey(now),
+    emergencyGiven: !!record.emergencyGiven,
+    emergencyToday: record.emergencyDate === dayKey(now),
+    bag: bag,
+    total: total
+  };
+}
+
+function giveItem(record, id, config) {
+  if (itemIds(config).indexOf(id) < 0) return false;
+  if (!record.items) record.items = { time: 0, ease: 0, hint: 0 };
+  record.items[id] = Math.min(9, Math.max(0, Math.floor(Number(record.items[id]) || 0)) + 1);
+  return true;
+}
+
+/** 每日免费三选一领取 1 个道具 */
+function claimDailyItem(record, id, config, now) {
+  if (!record || itemStatus(record, config, now).canClaim === false) return false;
+  if (!giveItem(record, id, config)) return false;
+  record.itemClaimDate = dayKey(now);
+  return true;
+}
+
+/** 看完广告后三选一领取 1 个道具（每日限 1 次） */
+function claimAdItem(record, id, config, now) {
+  if (!record || itemStatus(record, config, now).canAd === false) return false;
+  if (!giveItem(record, id, config)) return false;
+  record.itemAdDate = dayKey(now);
+  return true;
+}
+
+/** 首次卡关 5 次直接送应急道具；之后只引导主动领取，返回赠送的道具 id 或 null */
+function grantEmergencyItem(record, config, now, id) {
+  if (!record || record.emergencyGiven) return null;
+  var pick = id || itemIds(config)[Math.floor(Math.random() * itemIds(config).length)];
+  if (!giveItem(record, pick, config)) return null;
+  record.emergencyGiven = true;
+  record.emergencyDate = dayKey(now);
+  return pick;
+}
+
+/** 把道具效果写进当局关卡参数：只改 params，不动 25 种规则判定 */
+function applyItemToStage(stage, itemId, config) {
+  if (!stage || !itemId || !stage.params) return stage;
+  var p = JSON.parse(JSON.stringify(stage.params));
+  var ic = (config && config.items) || {};
+  if (itemId === 'time') {
+    var bonus = Math.max(1, Number(ic.timeBonus) || 15);
+    if (typeof p.time === 'number') p.time += bonus;
+    if (typeof p.duration === 'number') p.duration += bonus;
+    if (typeof p.window === 'number') p.window += bonus;
+    if (typeof p.taps === 'number') p.taps += 2;
+  } else if (itemId === 'ease') {
+    var ratio = Math.min(1, Math.max(0.3, Number(ic.easeRatio) || 0.8));
+    if (typeof p.count === 'number') p.count = Math.max(1, Math.ceil(p.count * ratio));
+    if (typeof p.target === 'number') p.target = Math.max(1, Math.ceil(p.target * ratio));
+    if (Array.isArray(p.colors)) {
+      p.colors.forEach(function (c) {
+        if (typeof c.count === 'number') c.count = Math.max(1, Math.ceil(c.count * ratio));
+      });
+    }
+  } else if (itemId === 'hint') {
+    ['minPop', 'minChain', 'minBurst', 'minSize'].forEach(function (k) {
+      if (typeof p[k] === 'number') p[k] = 1;
+    });
+    if (typeof p.times === 'number') p.times = Math.max(1, p.times - 1);
+    if (typeof p.laps === 'number') p.laps = Math.max(1, p.laps - 1);
+    if (typeof p.minR === 'number') p.minR = Math.max(8, p.minR - 6);
+  } else {
+    return stage;
+  }
+  var next = JSON.parse(JSON.stringify(stage));
+  next.params = p;
+  next.boost = itemId;
+  next.brief = describeStage(config, next);
+  return next;
+}
+
 /** 打开首页时展示：今日贴纸、未完成形状、下一关、积分段位 */
 function homeStatus(record, config, now) {
   var r = record || {};
@@ -1217,6 +1371,7 @@ function homeStatus(record, config, now) {
   var rank = rankInfo(r.score, config);
   var chapter = chapterInfo(r.cleared || 0, config);
   var rebirth = rebirthCount(r.cleared || 0, config);
+  var items = itemStatus(r, config, now);
   var wallLine = wallCount > 0
     ? ('画板已贴 ' + wallCount + ' 张，还没拼完')
     : (albumCount > 0
@@ -1229,6 +1384,8 @@ function homeStatus(record, config, now) {
     canClaim: canClaim,
     reward: reward,
     streak: streak,
+    items: items,
+    supplyDot: canClaim || items.canClaim || (items.canAd && config.ads && config.ads.enabled),
     stickers: stickers,
     wallCount: wallCount,
     albumCount: albumCount,
@@ -1239,8 +1396,9 @@ function homeStatus(record, config, now) {
     finished: finished,
     chapter: chapter.chapter,
     rebirth: rebirth,
+    dailyTag: canClaim ? '今日限定 · 免费补给' : '今日补给',
     dailyLine: canClaim
-      ? ('今天可领 ' + reward + ' 张泡泡贴纸 +' + dailyScoreBonus(r, config) + ' 积分')
+      ? ('免费领 ' + reward + ' 张贴纸 + 道具，别错过！')
       : (streak > 1 ? ('今日已领，连续 ' + streak + ' 天') : '今日泡泡贴纸已领'),
     wallLine: wallLine,
     stickerLine: stickerLine,
@@ -1282,6 +1440,20 @@ function normalizeWallItems(list, max) {
  * 归一成绩记录：兼容旧累计分存档——玩法已改为闯关，旧 total 不再迁移，
  * 但保留玩家已选皮肤（若仍合法）。新存档字段：cleared / skin / relaxPopped。
  */
+function normalizeItemBag(raw) {
+  var out = { time: 0, ease: 0, hint: 0 };
+  if (raw && typeof raw === 'object') {
+    ['time', 'ease', 'hint'].forEach(function (k) {
+      out[k] = Math.max(0, Math.min(9, Math.floor(Number(raw[k]) || 0)));
+    });
+  }
+  return out;
+}
+
+function validDayKey(s) {
+  return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+}
+
 function normalizeRecord(raw) {
   var r = raw || {};
   var cleared = Math.max(0, Number(r.cleared) || 0);
@@ -1345,6 +1517,12 @@ function normalizeRecord(raw) {
     monthBadges: Math.max(0, Math.floor(Number(r.monthBadges) || 0)),
     stars: stars,
     rebirth: Math.max(0, Math.floor(Number(r.rebirth) || 0)),
+    itemDate: validDayKey(r.itemDate),
+    itemClaimDate: validDayKey(r.itemClaimDate),
+    itemAdDate: validDayKey(r.itemAdDate),
+    emergencyDate: validDayKey(r.emergencyDate),
+    emergencyGiven: !!r.emergencyGiven,
+    items: normalizeItemBag(r.items),
     updatedAt: Math.max(0, Number(r.updatedAt) || 0)
   };
 }
@@ -2332,14 +2510,14 @@ function relaxRule(config, now) {
 }
 
 /** 创建一关：闯关 stage 或解压关(isRelax=true) */
-function createStage(config, cleared, field, rng, now, isRelax) {
+function createStage(config, cleared, field, rng, now, isRelax, itemId) {
   var stage, rule, game;
   if (isRelax) {
     stage = { rule: 'relax', name: '解压关', theme: 0, params: {}, level: 0, loop: 0, isRelax: true };
     rule = relaxRule(config, now);
     game = createGame(config, field, rng, now, { speed: config.relax.bubbleBoost, mainColor: null });
   } else {
-    stage = stageDef(config, cleared);
+    stage = applyItemToStage(stageDef(config, cleared), itemId, config);
     rule = buildRule(stage, config, now);
     game = createGame(config, field, rng, now, { speed: rule.speed || 1, mainColor: rule.mainColor });
     if (rule.noRespawn) game.noRespawn = true;
@@ -2463,6 +2641,7 @@ module.exports = {
   monthKey: monthKey,
   prevMonthKey: prevMonthKey,
   seasonCheck: seasonCheck,
+  dailyReward: dailyReward,
   dailyScoreBonus: dailyScoreBonus,
   shouldOfferDouble: shouldOfferDouble,
   stickerCap: stickerCap,
@@ -2474,6 +2653,13 @@ module.exports = {
   dayKey: dayKey,
   canClaimDaily: canClaimDaily,
   claimDaily: claimDaily,
+  syncItemDay: syncItemDay,
+  itemStatus: itemStatus,
+  giveItem: giveItem,
+  claimDailyItem: claimDailyItem,
+  claimAdItem: claimAdItem,
+  grantEmergencyItem: grantEmergencyItem,
+  applyItemToStage: applyItemToStage,
   homeStatus: homeStatus,
   levelInfo: levelInfo,
   stageDef: stageDef,
@@ -2810,7 +2996,7 @@ function wallLayout(field, cols, rows, withSample) {
   cols = cols || 10;
   rows = rows || 12;
   // 图鉴改为画板下方的横向条带，画板得以横向铺满整块区域、格子明显变大
-  var guideH = withSample === false ? 0 : Math.min(150, Math.max(104, Math.round(field.h * 0.25)));
+  var guideH = withSample === false ? 0 : Math.min(160, Math.max(112, Math.round(field.h * 0.27)));
   var gapV = guideH ? 8 : 0;
   // 画板右侧留一条竖排调色板：选完颜色紧接着点格子，不用再跑到屏幕底部
   var strip = guideH ? 26 : 0;
@@ -4615,7 +4801,7 @@ function drawSparkle(ctx, cx, cy, r) {
 }
 
 /** 今日福利按钮：暖金磨砂浮雕 + 星光点缀，比「关卡」更醒目，可领取时进一步提亮 */
-function drawDailyChip(ctx, theme, rect, label, ready) {
+function drawDailyChip(ctx, theme, rect, label, ready, dot) {
   ctx.save();
   var g = ctx.createLinearGradient(rect.x, rect.y, rect.x, rect.y + rect.h);
   if (ready) {
@@ -4657,6 +4843,18 @@ function drawDailyChip(ctx, theme, rect, label, ready) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(fit.text, textX + textW / 2, rect.y + rect.h / 2 + 0.5);
+  if (dot) {
+    // 今日任务未做完时右上角红点，任务全部完成后自动消失
+    var dx = rect.x + rect.w - 3;
+    var dy = rect.y + 2;
+    ctx.fillStyle = '#F2545B';
+    ctx.beginPath();
+    ctx.arc(dx, dy, 4.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.96)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -4713,7 +4911,7 @@ function drawStageHudCard(ctx, width, theme, info, safeTop, menuButton) {
   var dailyButton = null;
   if (info.dailyLabel) {
     dailyButton = { x: goldX, y: cardY + 10, w: goldW, h: 26 };
-    drawDailyChip(ctx, theme, dailyButton, info.dailyLabel, !!info.dailyReady);
+    drawDailyChip(ctx, theme, dailyButton, info.dailyLabel, !!info.dailyReady, !!info.dailyDot);
   }
 
   // 第 2 行：全宽可点关卡按钮
@@ -4899,6 +5097,77 @@ function drawStageHudCard(ctx, width, theme, info, safeTop, menuButton) {
  * 解压关显示解压倒计时；无尽模式显示连爆分与戳破数。
  * info = { mode, level, stageName, target, progress, ratio, timeLeft, score, popped, maxCombo, skinName }
  */
+/** 奶泡浮雕竖排悬浮球：白渐变底＋内高光/内阴影＋主题色描边＋图标＋竖排字（无尽榜 / 图鉴榜共用） */
+function drawMilkFab(ctx, theme, rect, topText, bottomText, iconKind) {
+  var fx = rect.x, fy = rect.y, fw = rect.w, fh = rect.h;
+  var accent = theme.primary || theme.primaryDark || '#5AA9E6';
+  var deep = theme.primaryDark || accent;
+  ctx.save();
+  ctx.shadowColor = 'rgba(90,130,180,0.25)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 4;
+  var bodyGrad = ctx.createLinearGradient(fx, fy, fx, fy + fh);
+  bodyGrad.addColorStop(0, '#FFFFFF');
+  bodyGrad.addColorStop(1, '#EFF7FE');
+  ctx.fillStyle = bodyGrad;
+  roundRect(ctx, fx, fy, fw, fh, fw / 2);
+  ctx.fill();
+  ctx.restore();
+  // 主题色描边
+  ctx.strokeStyle = hexAlpha(accent, 0.55);
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, fx + 0.75, fy + 0.75, fw - 1.5, fh - 1.5, fw / 2 - 0.75);
+  ctx.stroke();
+  // 内高光：顶部白色细线＋底部淡蓝内阴影，裁剪进胶囊
+  ctx.save();
+  roundRect(ctx, fx, fy, fw, fh, fw / 2);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  roundRect(ctx, fx + 5, fy + 2, fw - 10, 2.5, 1.25);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(160,195,230,0.4)';
+  roundRect(ctx, fx + 5, fy + fh - 6.5, fw - 10, 3.5, 1.75);
+  ctx.fill();
+  ctx.restore();
+  var icX = fx + fw / 2;
+  var px = icX - 11, py = fy + 11, s = 0.92;
+  if (iconKind === 'podium') {
+    // 领奖台图标：三根渐高的柱子＋三颗金星
+    ctx.fillStyle = hexAlpha(accent, 0.5);
+    roundRect(ctx, px + 3 * s, py + 13 * s, 5 * s, 7 * s, 1.1 * s);
+    ctx.fill();
+    ctx.fillStyle = deep;
+    roundRect(ctx, px + 9.5 * s, py + 8 * s, 5 * s, 12 * s, 1.1 * s);
+    ctx.fill();
+    ctx.fillStyle = hexAlpha(accent, 0.5);
+    roundRect(ctx, px + 16 * s, py + 11 * s, 5 * s, 9 * s, 1.1 * s);
+    ctx.fill();
+    ctx.fillStyle = '#FFD86B';
+    ctx.beginPath(); ctx.arc(px + 5.5 * s, py + 10.5 * s, 1.6 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(px + 12 * s, py + 5 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(px + 18.5 * s, py + 8.5 * s, 1.5 * s, 0, Math.PI * 2); ctx.fill();
+  } else {
+    // 图鉴图标：两叠卡片＋小圆点缩略
+    ctx.fillStyle = hexAlpha(accent, 0.45);
+    roundRect(ctx, px + 4.5 * s, py + 2 * s, 14.5 * s, 17 * s, 2 * s);
+    ctx.fill();
+    ctx.fillStyle = deep;
+    roundRect(ctx, px, py + 5.5 * s, 14.5 * s, 17 * s, 2 * s);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath(); ctx.arc(px + 4.5 * s, py + 11 * s, 2.1 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(px + 10 * s, py + 17.5 * s, 1.6 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(px + 4.8 * s, py + 18 * s, 1.3 * s, 0, Math.PI * 2); ctx.fill();
+  }
+  // 竖排字
+  ctx.textAlign = 'center';
+  ctx.fillStyle = deep;
+  ctx.font = '700 11.5px sans-serif';
+  ctx.fillText(topText, icX, fy + 47);
+  ctx.fillText(bottomText, icX, fy + 61);
+  ctx.restore();
+}
+
 function drawHud(ctx, width, theme, info, safeTop, menuButton) {
   if (info.mode === 'stage') return drawStageHudCard(ctx, width, theme, info, safeTop, menuButton);
   var layout = hudLayout(width, safeTop, menuButton, info.mode);
@@ -4920,6 +5189,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
   // 无尽吸顶栏左侧带「‹ 返回」；泡泡墙顶部不放返回，沿用底部已有的返回入口
   var homeButton = null;
   var rankButton = null;
+  var albumRankButton = null;
   if (isEndless || isWall) {
     var barH = menuButton && menuButton.bottom ? menuButton.bottom + 4 : safeTop + 44;
     ctx.fillStyle = 'rgba(255,255,255,0.72)';
@@ -4961,7 +5231,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
   var dailyButton = null;
   if (info.dailyLabel) {
     dailyButton = { x: lbX + lbW + 8, y: lbY, w: dailyW, h: lbH };
-    drawDailyChip(ctx, theme, dailyButton, info.dailyLabel, !!info.dailyReady);
+    drawDailyChip(ctx, theme, dailyButton, info.dailyLabel, !!info.dailyReady, !!info.dailyDot);
   }
 
   var skinButton = null;
@@ -4979,63 +5249,19 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
   var backButton = null;
   var playButton = null;
   if (isEndless && info.endlessRankOn !== false) {
-    // B 方案：奶泡浮雕竖排悬浮球 —— 白渐变底＋顶部内高光＋底部内阴影＋主题色描边＋领奖台图标
     var fw = 42, fh = 78;
     var fx = width - fw - 8;
     var fy = Math.max((info.screenH || 560) / 2 - fh / 2, layout.panelY + 8);
     rankButton = { x: fx, y: fy, w: fw, h: fh };
-    var accent = theme.primary || theme.primaryDark || '#5AA9E6';
-    var deep = theme.primaryDark || accent;
-    // 奶泡主体：竖向白渐变＋轻投影
-    ctx.save();
-    ctx.shadowColor = 'rgba(90,130,180,0.25)';
-    ctx.shadowBlur = 10;
-    ctx.shadowOffsetY = 4;
-    var bodyGrad = ctx.createLinearGradient(fx, fy, fx, fy + fh);
-    bodyGrad.addColorStop(0, '#FFFFFF');
-    bodyGrad.addColorStop(1, '#EFF7FE');
-    ctx.fillStyle = bodyGrad;
-    roundRect(ctx, fx, fy, fw, fh, fw / 2);
-    ctx.fill();
-    ctx.restore();
-    // 主题色描边
-    ctx.strokeStyle = hexAlpha(accent, 0.55);
-    ctx.lineWidth = 1.5;
-    roundRect(ctx, fx + 0.75, fy + 0.75, fw - 1.5, fh - 1.5, fw / 2 - 0.75);
-    ctx.stroke();
-    // 内高光：顶部白色细线＋底部淡蓝内阴影，裁剪进胶囊
-    ctx.save();
-    roundRect(ctx, fx, fy, fw, fh, fw / 2);
-    ctx.clip();
-    ctx.fillStyle = 'rgba(255,255,255,0.95)';
-    roundRect(ctx, fx + 5, fy + 2, fw - 10, 2.5, 1.25);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(160,195,230,0.4)';
-    roundRect(ctx, fx + 5, fy + fh - 6.5, fw - 10, 3.5, 1.75);
-    ctx.fill();
-    ctx.restore();
-    // 领奖台图标：三根渐高的柱子＋三颗金星
-    var icX = fx + fw / 2;
-    var px = icX - 11, py = fy + 11, s = 0.92;
-    ctx.fillStyle = hexAlpha(accent, 0.5);
-    roundRect(ctx, px + 3 * s, py + 13 * s, 5 * s, 7 * s, 1.1 * s);
-    ctx.fill();
-    ctx.fillStyle = deep;
-    roundRect(ctx, px + 9.5 * s, py + 8 * s, 5 * s, 12 * s, 1.1 * s);
-    ctx.fill();
-    ctx.fillStyle = hexAlpha(accent, 0.5);
-    roundRect(ctx, px + 16 * s, py + 11 * s, 5 * s, 9 * s, 1.1 * s);
-    ctx.fill();
-    ctx.fillStyle = '#FFD86B';
-    ctx.beginPath(); ctx.arc(px + 5.5 * s, py + 10.5 * s, 1.6 * s, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(px + 12 * s, py + 5 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(px + 18.5 * s, py + 8.5 * s, 1.5 * s, 0, Math.PI * 2); ctx.fill();
-    // 竖排「无尽 / 榜」
-    ctx.textAlign = 'center';
-    ctx.fillStyle = deep;
-    ctx.font = '700 11.5px sans-serif';
-    ctx.fillText('无尽', icX, fy + 47);
-    ctx.fillText('榜', icX, fy + 61);
+    drawMilkFab(ctx, theme, rankButton, '无尽', '榜', 'podium');
+  }
+  // 泡泡图鉴：图鉴排行榜同款悬浮球，贴右缘、垂直居中在底部图鉴条带内（排行榜关闭或单幅/收藏册视图自动隐藏）
+  if (isWall && info.albumRankOn && info.sample && info.sample.h >= 96) {
+    var aw = 38, ah = 78;
+    var ax = width - aw - 8;
+    var ay = info.sample.y + info.sample.h / 2 - ah / 2;
+    albumRankButton = { x: ax, y: ay, w: aw, h: ah };
+    drawMilkFab(ctx, theme, albumRankButton, '图鉴', '榜', 'album');
   }
   // 标题右对齐时避开右侧固定按钮
   var titleRight = isEndless ? layout.headRight
@@ -5258,6 +5484,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
         playButton: playButton,
         homeButton: homeButton,
         rankButton: rankButton,
+        albumRankButton: albumRankButton,
         dailyButton: dailyButton,
         bottom: layout.bottom
       };
@@ -5333,6 +5560,7 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     playButton: playButton,
     homeButton: homeButton,
     rankButton: rankButton,
+    albumRankButton: albumRankButton,
     dailyButton: dailyButton,
     bottom: layout.bottom
   };
@@ -6144,7 +6372,22 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
     ctx.fillStyle = theme.text;
     ctx.font = '700 18px sans-serif';
     ctx.fillText(data.rank.name, nameX, row1Y);
+    // 等级说明入口：段位名右侧的小问号，点开等级说明弹窗
+    var qNameW = ctx.measureText(data.rank.name).width;
+    var qD = 18;
+    var qRect = { x: nameX + qNameW + 7, y: row1Y - qD / 2, w: qD, h: qD };
+    var qAccent = theme.primary || '#5AA9E6';
+    ctx.fillStyle = hexAlpha(qAccent, 0.13);
+    ctx.beginPath(); ctx.arc(qRect.x + qD / 2, qRect.y + qD / 2, qD / 2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = hexAlpha(qAccent, 0.45);
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(qRect.x + qD / 2, qRect.y + qD / 2, qD / 2 - 0.5, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = theme.primaryDark || qAccent;
+    ctx.font = '700 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('?', qRect.x + qD / 2, qRect.y + qD / 2 + 0.5);
     ctx.textAlign = 'right';
+    buttons.push({ rect: qRect, action: 'rank-help' });
     ctx.fillStyle = theme.textMuted;
     ctx.font = '600 11px sans-serif';
     ctx.fillText('积分 ' + data.rank.score, pad + cardW - rp, row1Y);
@@ -6269,23 +6512,28 @@ function drawHome(ctx, width, height, theme, info, safeTop, safeBottom, menuButt
   drawEmbossPanel(ctx, pad, panelY, cardW, panelBottom - panelY, 16);
 
   var ry = panelY;
+  buttons.push({ rect: { x: pad, y: ry, w: cardW, h: row1H }, action: 'home-supply' });
   ctx.textAlign = 'left';
   ctx.fillStyle = theme.textMuted;
   ctx.font = '600 11px sans-serif';
-  ctx.fillText('今日泡泡贴纸', pad + 14, ry + 16);
-  var dailyFit = fitText(ctx, data.dailyLine || '', cardW - 120, 14, 11, '600');
+  ctx.fillText(data.dailyTag || '今日补给', pad + 14, ry + 16);
+  var dailyFit = fitText(ctx, data.dailyLine || '', cardW - 66, 14, 11, '700');
   ctx.fillStyle = theme.text;
-  ctx.font = '600 ' + dailyFit.size + 'px sans-serif';
+  ctx.font = '700 ' + dailyFit.size + 'px sans-serif';
   ctx.fillText(dailyFit.text, pad + 14, ry + Math.min(36, row1H - 12));
-  if (data.canClaim) {
-    var claimRect = { x: pad + cardW - 92, y: ry + Math.max(6, (row1H - miniH) / 2), w: 78, h: miniH };
-    drawHomeMiniButton(ctx, theme, claimRect, '领 ' + (data.reward || 3) + ' 张');
-    buttons.push({ rect: claimRect, action: 'home-claim' });
-  } else {
-    ctx.textAlign = 'right';
-    ctx.fillStyle = theme.success;
-    ctx.font = '500 11px sans-serif';
-    ctx.fillText('明天再来', pad + cardW - 14, ry + row1H / 2);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = theme.textMuted;
+  ctx.font = '600 15px sans-serif';
+  ctx.fillText('›', pad + cardW - 14, ry + row1H / 2);
+  if (data.supplyDot) {
+    var dotX = pad + cardW - 28, dotY = ry + row1H / 2;
+    ctx.fillStyle = theme.fail || '#F26B6B';
+    ctx.beginPath();
+    ctx.arc(dotX, dotY, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
   }
   ctx.strokeStyle = 'rgba(150,160,180,0.16)';
   ctx.lineWidth = 1;
@@ -6432,11 +6680,9 @@ function drawStages(ctx, width, height, theme, info, safeTop, safeBottom, menuBu
 
   ctx.restore();
   var btnY = y + panelH - 44;
-  var backRect = { x: cx - 128, y: btnY, w: 112, h: 36 };
-  var wallRect = { x: cx + 16, y: btnY, w: 112, h: 36 };
+  var backRect = { x: cx - 56, y: btnY, w: 112, h: 36 };
   drawButton(ctx, theme, backRect, '知道了', 'primary');
-  drawButton(ctx, theme, wallRect, '泡泡图鉴', 'ghost');
-  return { backButton: backRect, wallButton: wallRect };
+  return { backButton: backRect, wallButton: null };
 }
 
 /** 皮肤颜色标志：纯色圆点（关卡一览的主题色标记） */
@@ -6450,7 +6696,7 @@ function drawSkinBadge(ctx, cx, cy, r, skin) {
 }
 
 /** 皮肤提示条 */
-function drawSkinTip(ctx, width, height, theme, tip, now) {
+function drawSkinTip(ctx, width, height, theme, tip, now, anchorY) {
   if (!tip) return;
   var age = now - tip.born;
   if (age < 0 || age >= tip.duration) return;
@@ -6467,7 +6713,8 @@ function drawSkinTip(ctx, width, height, theme, tip, now) {
   var w = Math.min(width * 0.86, tw + 40);
   var h = 40;
   var x = (width - w) / 2;
-  var y = height * 0.72 - h / 2 + (1 - t) * 6;
+  // anchorY>0 时按调用方指定位置（如泡泡墙拼图板中央），否则默认 72% 高度
+  var y = (anchorY > 0 ? anchorY : height * 0.72) - h / 2 + (1 - t) * 6;
   ctx.fillStyle = 'rgba(45,58,74,0.9)';
   roundRect(ctx, x, y, w, h, h / 2);
   ctx.fill();
@@ -6733,7 +6980,10 @@ function drawShapeGuide(ctx, park, sample, theme, now, colorOf) {
   ctx.textBaseline = 'middle';
 
   var pad = 8;
-  var infoW = Math.min(100, Math.max(70, sample.w * 0.26));
+  // 悬浮球占右缘轨道时，左侧预览卡同步收窄，把宽度还给形状卡片
+  var infoW = (park && park.showAlbumFab)
+    ? Math.min(86, Math.max(64, sample.w * 0.22))
+    : Math.min(100, Math.max(70, sample.w * 0.26));
   var infoX = sample.x + pad;
   ctx.fillStyle = theme.primaryDark;
   ctx.font = '600 11px sans-serif';
@@ -6757,6 +7007,8 @@ function drawShapeGuide(ctx, park, sample, theme, now, colorOf) {
 
   var listX = infoX + infoW + 6;
   var listW = sample.w - pad * 2 - infoW - 6;
+  // 图鉴榜悬浮球开启时右缘留出竖排轨道（悬浮球 38 宽 + 间距），卡片不压在悬浮球下面
+  if (park && park.showAlbumFab) listW -= 40;
   var cardCols = 6;
   var cardGap = 4;
   var cardW = (listW - cardGap * (cardCols - 1)) / cardCols;
@@ -7032,7 +7284,8 @@ function drawGuideOverlay(ctx, width, height, theme, target, now) {
 function drawLeaderboard(ctx, width, height, theme, info, safeTop, safeBottom, menuButton) {
   var d = info || {};
   var onlyEndless = !!d.onlyEndless;
-  var tab = onlyEndless ? 'endless' : (d.tab === 'national' ? 'national' : 'friend');
+  var onlyAlbum = !!d.onlyAlbum;
+  var tab = onlyEndless ? 'endless' : (onlyAlbum ? 'album' : (d.tab === 'national' ? 'national' : 'friend'));
   ctx.save();
   ctx.fillStyle = 'rgba(45,58,74,0.5)';
   ctx.fillRect(0, 0, width, height);
@@ -7052,12 +7305,13 @@ function drawLeaderboard(ctx, width, height, theme, info, safeTop, safeBottom, m
   ctx.textBaseline = 'middle';
   ctx.fillStyle = theme.text;
   ctx.font = '700 21px sans-serif';
-  ctx.fillText(onlyEndless ? '无尽排行榜' : '泡泡排行榜', cx, y + 26);
+  ctx.fillText(onlyEndless ? '无尽排行榜' : (onlyAlbum ? '图鉴排行榜' : '泡泡排行榜'), cx, y + 26);
   ctx.fillStyle = theme.textMuted;
   ctx.font = '400 11px sans-serif';
   ctx.fillText(
     onlyEndless ? '按最高连爆分排名 · 无限戳、比谁爆得爽'
-      : (tab === 'national' ? '全国玩家按累计积分排名 · 一起冲榜' : '好友按累计积分排名 · 攒积分就能往上爬'),
+      : (onlyAlbum ? '按收藏图鉴数量排名 · 拼好收藏就能上榜'
+        : (tab === 'national' ? '全国玩家按累计积分排名 · 一起冲榜' : '好友按累计积分排名 · 攒积分就能往上爬')),
     cx, y + 48
   );
 
@@ -7076,7 +7330,7 @@ function drawLeaderboard(ctx, width, height, theme, info, safeTop, safeBottom, m
   var tabY = y + 66, tabH = 30, tabGap = 6, tabW = (panelW - 32 - tabGap) / 2;
   var friendRect = { x: x + 16, y: tabY, w: tabW, h: tabH };
   var nationalRect = { x: x + 16 + tabW + tabGap, y: tabY, w: tabW, h: tabH };
-  if (!onlyEndless) {
+  if (!onlyEndless && !onlyAlbum) {
     [{ rect: friendRect, label: '好友榜', active: tab === 'friend' },
      { rect: nationalRect, label: '全国榜', active: tab === 'national' }].forEach(function (t) {
       ctx.fillStyle = t.active ? hexAlpha(rankColor, 0.13) : 'rgba(255,255,255,0.60)';
@@ -7095,7 +7349,7 @@ function drawLeaderboard(ctx, width, height, theme, info, safeTop, safeBottom, m
 
   var listX = x + 16;
   var listW = panelW - 32;
-  var listTop = onlyEndless ? 66 : 106;
+  var listTop = (onlyEndless || onlyAlbum) ? 66 : 106;
   var listY = y + listTop;
   var listH = panelH - listTop - 56;
   var clipTop = listY + 8;
@@ -7125,6 +7379,50 @@ function drawLeaderboard(ctx, width, height, theme, info, safeTop, safeBottom, m
       ctx.font = '500 12px sans-serif';
       ctx.fillText('好友排行需要在小游戏里查看', cx, clipTop + 96);
       ctx.fillText('邀请好友一起来比比谁的积分高', cx, clipTop + 118);
+    }
+  } else if (tab === 'album') {
+    // 图鉴排行榜：一行 = 谁谁谁 · 收藏了 N 张图鉴
+    var arows = d.albumRows || [];
+    if (arows.length) {
+      var arowH = 44, amaxRows = Math.floor((listH - 8) / arowH);
+      for (var ai = 0; ai < arows.length && ai < amaxRows; ai++) {
+        var ar = arows[ai], ary = listY + 4 + ai * arowH, arh = arowH - 4;
+        if (ar.isSelf) {
+          ctx.fillStyle = 'rgba(245,166,35,0.14)';
+          roundRect(ctx, listX + 8, ary, listW - 16, arh, 10);
+          ctx.fill();
+        }
+        ctx.textAlign = 'center';
+        ctx.fillStyle = ai < 3 ? '#F0B13C' : theme.textMuted;
+        ctx.font = '700 ' + (ai < 3 ? 16 : 14) + 'px sans-serif';
+        ctx.fillText(String(ai + 1), listX + 30, ary + arh / 2);
+        ctx.textAlign = 'left';
+        var anm = String(ar.nickname || '泡泡玩家') + (ar.isSelf ? '（我）' : '');
+        var anameFit = fitText(ctx, anm, listW - 180, 13, 10, '600');
+        ctx.fillStyle = ar.isSelf ? theme.primaryDark : theme.text;
+        ctx.font = '600 ' + anameFit.size + 'px sans-serif';
+        ctx.fillText(anameFit.text, listX + 58, ary + arh / 2);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#E69A28';
+        ctx.font = '700 12px sans-serif';
+        ctx.fillText('收藏 ' + (ar.score || 0) + ' 张图鉴', listX + listW - 18, ary + arh / 2);
+      }
+    } else {
+      ctx.fillStyle = 'rgba(245,166,35,0.12)';
+      roundRect(ctx, listX + 10, clipTop, listW - 20, 56, 12);
+      ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.fillStyle = theme.text;
+      ctx.font = '700 14px sans-serif';
+      ctx.fillText('我的收藏  ' + (d.albumCount || 0) + ' 张', listX + 24, clipTop + 24);
+      ctx.fillStyle = theme.textMuted;
+      ctx.font = '500 11px sans-serif';
+      ctx.fillText('拼好图鉴点「收藏」，收藏越多排名越高', listX + 24, clipTop + 42);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = theme.textMuted;
+      ctx.font = '500 12px sans-serif';
+      ctx.fillText(d.albumStatus === 'loading' ? '正在拉取图鉴排行…' : '图鉴排行同步中，先去拼一幅吧', cx, clipTop + 96);
+      ctx.fillText('收藏册里的每一幅都算，快去拼满你的图鉴吧', cx, clipTop + 118);
     }
   } else {
     var isEndlessTab = tab === 'endless';
@@ -7184,9 +7482,544 @@ function drawLeaderboard(ctx, width, height, theme, info, safeTop, safeBottom, m
     backButton: backRect,
     closeButton: closeRect,
     panelRect: { x: x, y: y, w: panelW, h: panelH },
-    tabs: onlyEndless ? { friend: null, national: null, endless: null }
+    tabs: (onlyEndless || onlyAlbum) ? { friend: null, national: null, endless: null }
       : { friend: friendRect, national: nationalRect, endless: null }
   };
+}
+
+/**
+ * 等级说明弹窗（首页等级卡「?」进入）：
+ * 12 大档卡片（形象 + 档名 + Ⅰ/Ⅱ/Ⅲ 门槛），当前档主题色高亮，已达成的小阶加粗。
+ * 不放解释性长句：头部只留「当前档位 · 积分」，底部只留一行永恒泡规则。
+ */
+function drawRankHelp(ctx, width, height, theme, info, safeTop, safeBottom, menuButton) {
+  var d = info || {};
+  var tiers = d.tiers || [];
+  ctx.save();
+  ctx.fillStyle = 'rgba(45,58,74,0.5)';
+  ctx.fillRect(0, 0, width, height);
+
+  var panelW = Math.min(width * 0.92, 420);
+  var minTop = overlayTop(safeTop, menuButton);
+  var panelH = Math.min(580, height - minTop - (safeBottom || 0) - 20);
+  var x = (width - panelW) / 2;
+  var y = Math.max(minTop, (height - panelH) / 2 - 4);
+  var cx = x + panelW / 2;
+  var accent = theme.primary || theme.primaryDark || '#5AA9E6';
+  var deep = theme.primaryDark || accent;
+  var muted = theme.textMuted || 'rgba(110,130,150,0.9)';
+  var rank = d.rank || null;
+  var score = typeof d.score === 'number' ? d.score : ((rank && rank.score) || 0);
+  var compact = panelH < 500;
+
+  ctx.fillStyle = theme.surface;
+  roundRect(ctx, x, y, panelW, panelH, 22);
+  ctx.fill();
+
+  // 头部：左对齐标题 + 一行「当前档位 · 积分」
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = theme.text;
+  ctx.font = '700 20px sans-serif';
+  ctx.fillText('等级说明', x + 20, y + 27);
+  if (!compact) {
+    ctx.fillStyle = muted;
+    ctx.font = '500 11px sans-serif';
+    var head = (rank && rank.name ? rank.name + ' · ' : '') + '积分 ' + fmtScore(score);
+    ctx.fillText(head, x + 20, y + 47);
+  }
+
+  var closeRect = { x: x + panelW - 40, y: y + 10, w: 30, h: 30 };
+  ctx.strokeStyle = 'rgba(120,140,160,0.55)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(closeRect.x + 10, closeRect.y + 10);
+  ctx.lineTo(closeRect.x + 20, closeRect.y + 20);
+  ctx.moveTo(closeRect.x + 20, closeRect.y + 10);
+  ctx.lineTo(closeRect.x + 10, closeRect.y + 20);
+  ctx.stroke();
+
+  // 12 大档卡片：2 列 × 6 行，形象在左，档名与 Ⅰ/Ⅱ/Ⅲ 门槛在右
+  var cols = 2, gapX = 8, gapY = 6, padX = 14;
+  var headerH = compact ? 42 : 62;
+  var footH = compact ? 0 : 26;
+  var btnArea = 50;
+  var gridTop = y + headerH;
+  var gridSpace = panelH - headerH - footH - btnArea;
+  var cellH = Math.max(42, Math.floor((gridSpace - gapY * 5) / 6));
+  var cellW = (panelW - padX * 2 - gapX) / cols;
+  var curTier = rank && !rank.infinite ? rank.tier : -1;
+  var curStep = rank && !rank.infinite ? rank.step : -1;
+  var numerals = ['Ⅰ', 'Ⅱ', 'Ⅲ'];
+  var roomy = cellH >= 58;
+  var numSize = cellW < 150 ? 9.5 : 11.5;
+  var cards = [];
+
+  for (var i = 0; i < tiers.length && i < 12; i++) {
+    var col = i % cols, row = Math.floor(i / cols);
+    var cell = { x: x + padX + col * (cellW + gapX), y: gridTop + row * (cellH + gapY), w: cellW, h: cellH };
+    var tierMins = tiers[i].mins || [];
+    var isCur = i === curTier;
+    var isDone = !isCur && tierMins.length >= 3 && score >= tierMins[2];
+    var isTip = i === d.tipCard;
+    cards.push({ x: cell.x, y: cell.y, w: cell.w, h: cell.h, index: i });
+
+    // 三层视觉梯度：当前档主题色高亮 / 已达成柔光完成感 / 未达成浅灰
+    ctx.fillStyle = isCur ? hexAlpha(accent, 0.12)
+      : (isDone ? hexAlpha(accent, 0.055) : 'rgba(120,150,180,0.07)');
+    roundRect(ctx, cell.x, cell.y, cell.w, cell.h, 14);
+    ctx.fill();
+    if (isDone) {
+      ctx.strokeStyle = hexAlpha(accent, 0.16);
+      ctx.lineWidth = 0.8;
+      roundRect(ctx, cell.x + 0.4, cell.y + 0.4, cell.w - 0.8, cell.h - 0.8, 14);
+      ctx.stroke();
+    }
+    if (isCur) {
+      ctx.strokeStyle = hexAlpha(accent, 0.55);
+      ctx.lineWidth = 1.2;
+      roundRect(ctx, cell.x + 0.6, cell.y + 0.6, cell.w - 1.2, cell.h - 1.2, 14);
+      ctx.stroke();
+    } else if (isTip) {
+      // 被点中的非当前档卡片：灰蓝细描边做点击反馈
+      ctx.strokeStyle = 'rgba(110,140,170,0.6)';
+      ctx.lineWidth = 1.2;
+      roundRect(ctx, cell.x + 0.6, cell.y + 0.6, cell.w - 1.2, cell.h - 1.2, 14);
+      ctx.stroke();
+    }
+
+    var imgS = Math.max(24, Math.min(42, cellH - 20, cellW * 0.26));
+    var imgX = cell.x + 10;
+    var imgY = cell.y + (cellH - imgS) / 2;
+    var img = (d.mascotImgs && d.mascotImgs[i]) || d.mascotImg || null;
+    if (img) {
+      ctx.drawImage(img, imgX, imgY, imgS, imgS);
+    } else {
+      ctx.fillStyle = hexAlpha(accent, 0.16);
+      ctx.beginPath();
+      ctx.arc(imgX + imgS / 2, imgY + imgS / 2, imgS / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = deep;
+      ctx.textAlign = 'center';
+      ctx.font = '700 ' + Math.max(10, Math.round(imgS * 0.45)) + 'px sans-serif';
+      ctx.fillText('泡', imgX + imgS / 2, imgY + imgS / 2 + 0.5);
+    }
+
+    var tx = imgX + imgS + 9;
+    var tw = cell.x + cell.w - 8 - tx;
+    var nameY = cell.y + (roomy ? 18 : 13);
+    var tName = String(tiers[i].name || '');
+    ctx.textAlign = 'left';
+    ctx.fillStyle = isCur ? deep : theme.text;
+    ctx.font = '700 13px sans-serif';
+    ctx.fillText(tName, tx, nameY);
+    if (isCur) {
+      // 「当前」小胶囊放在档名右侧
+      var nw = ctx.measureText(tName).width;
+      var tagW = 30, tagH = 15;
+      var tagX = Math.min(tx + nw + 6, cell.x + cell.w - 8 - tagW);
+      ctx.fillStyle = hexAlpha(accent, 0.2);
+      roundRect(ctx, tagX, nameY - tagH / 2, tagW, tagH, tagH / 2);
+      ctx.fill();
+      ctx.fillStyle = deep;
+      ctx.textAlign = 'center';
+      ctx.font = '700 9px sans-serif';
+      ctx.fillText('当前', tagX + tagW / 2, nameY + 0.5);
+    } else if (isDone) {
+      // 已达成档：低调的完成徽章，形象保持原色（不置灰，不像是禁用）
+      var doneFull = tw > 100;
+      var doneW = doneFull ? 46 : 14;
+      var doneX = Math.min(tx + ctx.measureText(tName).width + 6, cell.x + cell.w - 8 - doneW);
+      ctx.fillStyle = hexAlpha(accent, 0.12);
+      roundRect(ctx, doneX, nameY - 7.5, doneW, 15, 7.5);
+      ctx.fill();
+      ctx.fillStyle = hexAlpha(deep, 0.72);
+      ctx.textAlign = 'center';
+      ctx.font = '700 9px sans-serif';
+      ctx.fillText(doneFull ? '✓ 已达成' : '✓', doneX + doneW / 2, nameY + 0.5);
+    }
+
+    // 三个小阶门槛：罗马数字一行 + 数字一行，已达成的加粗
+    var mins = tiers[i].mins || [];
+    var colW = tw / 3;
+    var romY = nameY + (roomy ? 17 : 13);
+    var valY = romY + 15;
+    for (var j = 0; j < 3; j++) {
+      var ccx = tx + colW * j + colW / 2;
+      var reached = score >= (mins[j] || 0);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = reached ? hexAlpha(deep, 0.78) : 'rgba(150,168,186,0.8)';
+      ctx.font = '500 10px sans-serif';
+      ctx.fillText(numerals[j], ccx, romY);
+      ctx.fillStyle = reached ? theme.text : 'rgba(150,168,186,0.92)';
+      var valText = fmtScore(mins[j] || 0);
+      var valSize = numSize;
+      ctx.font = (reached ? '700 ' : '500 ') + valSize + 'px sans-serif';
+      var valW = ctx.measureText(valText).width;
+      if (valW > colW - 4) {
+        // 窄屏保护：门槛数字不超出所在列，列间至少留 4px
+        valSize = Math.max(8, valSize * (colW - 4) / valW);
+        ctx.font = (reached ? '700 ' : '500 ') + valSize + 'px sans-serif';
+      }
+      ctx.fillText(valText, ccx, valY);
+      if (isCur && j === curStep && valY + 12 <= cell.y + cell.h) {
+        // 当前所在小阶：数字下方一颗主题色小圆点
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(ccx, valY + 9, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  if (!compact) {
+    var noteY = gridTop + cellH * 6 + gapY * 5 + 14;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = muted;
+    ctx.font = '500 10px sans-serif';
+    ctx.fillText('满 36 阶进入永恒泡 · 每 ' + fmtScore(d.infStep || 39000) + ' 分再升一阶', cx, noteY);
+  }
+
+  var backRect = { x: cx - 70, y: y + panelH - 46, w: 140, h: 36 };
+  drawButton(ctx, theme, backRect, '关闭', 'primary');
+
+  // 屏幕正中 tips 浮层：档位形象 + 专属升级语 + 进度胶囊与迷你进度条
+  var tipRect = null;
+  if (d.tip) {
+    var tipW = Math.min(panelW - 28, 340);
+    var tipH = 108;
+    var tipX = (width - tipW) / 2;
+    var tipY = (height - tipH) / 2;
+    var tipCx = width / 2, tipCy = height / 2;
+    var tipScale = 1, tipAlpha = 1;
+    if (typeof d.tipAge === 'number') {
+      tipAlpha = Math.max(0, Math.min(1, d.tipAge / 160, ((d.tipDuration || 2600) - d.tipAge) / 320));
+      var popT = Math.max(0, Math.min(1, d.tipAge / 220));
+      tipScale = 0.9 + 0.1 * (1 - Math.pow(1 - popT, 3));
+    }
+    if (tipAlpha > 0) {
+      ctx.save();
+      ctx.globalAlpha = tipAlpha;
+      ctx.translate(tipCx, tipCy);
+      ctx.scale(tipScale, tipScale);
+      ctx.translate(-tipCx, -tipCy);
+
+      ctx.shadowColor = 'rgba(28,42,64,0.3)';
+      ctx.shadowBlur = 24;
+      ctx.shadowOffsetY = 10;
+      var tipGrad = ctx.createLinearGradient
+        ? ctx.createLinearGradient(tipX, tipY, tipX, tipY + tipH) : null;
+      if (tipGrad) {
+        tipGrad.addColorStop(0, 'rgba(62,80,108,0.97)');
+        tipGrad.addColorStop(1, 'rgba(42,56,80,0.97)');
+        ctx.fillStyle = tipGrad;
+      } else {
+        ctx.fillStyle = 'rgba(52,68,92,0.97)';
+      }
+      roundRect(ctx, tipX, tipY, tipW, tipH, 20);
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = 1;
+      roundRect(ctx, tipX + 0.5, tipY + 0.5, tipW - 1, tipH - 1, 20);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      roundRect(ctx, tipX + 20, tipY + 1, tipW - 40, 2, 1);
+      ctx.fill();
+
+      var avS = 56;
+      var avX = tipX + 14;
+      var avY = tipY + (tipH - avS) / 2 - 4;
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      ctx.beginPath();
+      ctx.arc(avX + avS / 2, avY + avS / 2, avS / 2, 0, Math.PI * 2);
+      ctx.fill();
+      var tipImg = (typeof d.tipCard === 'number' && d.mascotImgs && d.mascotImgs[d.tipCard])
+        || d.mascotImg || null;
+      if (tipImg) {
+        ctx.drawImage(tipImg, avX + 5, avY + 5, avS - 10, avS - 10);
+      } else {
+        ctx.fillStyle = hexAlpha(accent, 0.55);
+        ctx.beginPath();
+        ctx.arc(avX + avS / 2, avY + avS / 2, (avS - 12) / 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      var rx = avX + avS + 12;
+      var rw = tipX + tipW - 14 - rx;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      var tierName = (d.tiers && typeof d.tipCard === 'number' && d.tiers[d.tipCard])
+        ? String(d.tiers[d.tipCard].name || '') : '';
+      var nameW = tierName ? ctx.measureText(tierName).width : 0;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '700 13px sans-serif';
+      if (tierName) ctx.fillText(tierName, rx, tipY + 26);
+      if (d.tipTag && rw > 60) {
+        var tagFit = fitText(ctx, d.tipTag, Math.max(30, rw - nameW - 12), 9.5, 8, '600');
+        ctx.font = '600 ' + tagFit.size + 'px sans-serif';
+        var tagW = ctx.measureText(tagFit.text).width + 14;
+        var tagX = Math.min(tipX + tipW - 14 - tagW, rx + nameW + 8);
+        ctx.fillStyle = hexAlpha(accent, 0.34);
+        roundRect(ctx, tagX, tipY + 17, tagW, 18, 9);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.fillText(tagFit.text, tagX + tagW / 2, tipY + 26.5);
+        ctx.textAlign = 'left';
+      }
+
+      var mainFit = fitText(ctx, d.tip, rw, 12, 9, '600');
+      ctx.font = '600 ' + mainFit.size + 'px sans-serif';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(mainFit.text, rx, tipY + 50);
+      if (d.tipSub) {
+        var subFit = fitText(ctx, d.tipSub, rw, 9.5, 8, '400');
+        ctx.font = '400 ' + subFit.size + 'px sans-serif';
+        ctx.fillStyle = 'rgba(222,234,248,0.78)';
+        ctx.fillText(subFit.text, rx, tipY + 68);
+      }
+
+      var barY = tipY + tipH - 16;
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      roundRect(ctx, rx, barY, rw, 4, 2);
+      ctx.fill();
+      var prog = Math.max(0, Math.min(1, typeof d.tipProgress === 'number' ? d.tipProgress : 0));
+      if (prog > 0) {
+        ctx.fillStyle = accent;
+        roundRect(ctx, rx, barY, Math.max(4, rw * prog), 4, 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      tipRect = { x: tipX, y: tipY, w: tipW, h: tipH };
+    }
+  }
+  ctx.restore();
+  return {
+    backButton: backRect,
+    closeButton: closeRect,
+    panelRect: { x: x, y: y, w: panelW, h: panelH },
+    cards: cards,
+    tipRect: tipRect
+  };
+}
+
+/** 今日补给弹窗：领今日贴纸 / 每日三选一道具 / 看广告解锁道具 */
+function drawSupply(ctx, width, height, theme, info, safeTop, safeBottom, menuButton) {
+  var d = info || {};
+  var ic = d.items || {};
+  var metas = ic.meta || {};
+  var ids = ic.ids || ['time', 'ease', 'hint'];
+  var bag = d.bag || {};
+  var pick = d.pick || null;
+  var buttons = [];
+  ctx.save();
+  ctx.fillStyle = 'rgba(45,58,74,0.5)';
+  ctx.fillRect(0, 0, width, height);
+
+  var panelW = Math.min(width * 0.92, 400);
+  var minTop = overlayTop(safeTop, menuButton);
+  var rows = d.adOn ? 3 : 2;
+  var panelH = pick ? 348 : (154 + rows * 64 + (rows === 2 ? 8 : 0));
+  panelH = Math.min(panelH, height - minTop - (safeBottom || 0) - 12);
+  var x = (width - panelW) / 2;
+  var y = Math.max(minTop, (height - panelH) / 2 - 4);
+  var cx = x + panelW / 2;
+  var accent = theme.primary || theme.primaryDark || '#5AA9E6';
+  var deep = theme.primaryDark || accent;
+  var muted = theme.textMuted || 'rgba(110,130,150,0.9)';
+
+  ctx.fillStyle = theme.surface;
+  roundRect(ctx, x, y, panelW, panelH, 22);
+  ctx.fill();
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = theme.text;
+  ctx.font = '700 19px sans-serif';
+  ctx.fillText(pick ? '选一个道具' : '今日补给', x + 20, y + 28);
+  ctx.fillStyle = muted;
+  ctx.font = '500 11px sans-serif';
+  ctx.fillText(pick
+    ? (pick === 'ad' ? '广告奖励 · 三选一' : '今日免费道具 · 三选一')
+    : '每日免费 1 个道具 · 隔天清空', x + 20, y + 49);
+  var closeRect = { x: x + panelW - 40, y: y + 10, w: 30, h: 30 };
+  ctx.strokeStyle = 'rgba(120,140,160,0.55)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(closeRect.x + 10, closeRect.y + 10);
+  ctx.lineTo(closeRect.x + 20, closeRect.y + 20);
+  ctx.moveTo(closeRect.x + 20, closeRect.y + 10);
+  ctx.lineTo(closeRect.x + 10, closeRect.y + 20);
+  ctx.stroke();
+  buttons.push({ rect: closeRect, action: pick ? 'supply-back' : 'supply-close' });
+
+  var rowX = x + 14, rowW = panelW - 28;
+  if (!pick) {
+    var list = [
+      {
+        title: '领取今日泡泡贴纸',
+        sub: (d.reward || 3) + ' 张泡泡贴纸 +' + (d.bonus || 3) + ' 积分',
+        action: 'supply-sticker', enabled: !!d.canClaimSticker,
+        label: d.canClaimSticker ? '领取' : '已领取'
+      },
+      {
+        title: '领取今日道具',
+        sub: '每日 1 个 · 三选一',
+        action: 'supply-pick-daily', enabled: !!d.canClaimItem,
+        label: d.canClaimItem ? '选一个 ›' : '已领取'
+      }
+    ];
+    if (d.adOn) {
+      list.push({
+        title: '看广告解锁 1 个道具',
+        sub: '每日限 1 次 · 看完三选一',
+        action: 'supply-ad', enabled: !!d.canAd,
+        label: d.canAd ? '看广告' : '今日已看'
+      });
+    }
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      var ry = y + 66 + i * 64;
+      ctx.fillStyle = item.enabled ? 'rgba(120,150,180,0.09)' : 'rgba(140,155,175,0.05)';
+      roundRect(ctx, rowX, ry, rowW, 56, 14);
+      ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.fillStyle = item.enabled ? theme.text : muted;
+      ctx.font = '700 13px sans-serif';
+      ctx.fillText(item.title, rowX + 14, ry + 19);
+      ctx.fillStyle = muted;
+      ctx.font = '500 10.5px sans-serif';
+      ctx.fillText(item.sub, rowX + 14, ry + 38);
+      var btnRect = { x: rowX + rowW - 84, y: ry + 12, w: 72, h: 32 };
+      drawButton(ctx, theme, btnRect, item.label, item.enabled ? 'primary' : 'soft');
+      if (item.enabled) buttons.push({ rect: btnRect, action: item.action });
+    }
+    var bagY = y + 66 + list.length * 64 + 6;
+    var bagText = '我的道具：' + ids.map(function (id) {
+      return (metas[id] ? metas[id].name : id) + ' ×' + (bag[id] || 0);
+    }).join(' · ');
+    ctx.textAlign = 'center';
+    ctx.fillStyle = muted;
+    var bagFit = fitText(ctx, bagText, panelW - 32, 10.5, 9, '500');
+    ctx.font = '500 ' + bagFit.size + 'px sans-serif';
+    ctx.fillText(bagFit.text, cx, bagY);
+    if (d.showHome) {
+      var backW = 92;
+      var homeRect = { x: rowX, y: y + panelH - 44, w: rowW - backW - 10, h: 36 };
+      drawButton(ctx, theme, homeRect, '返回泡泡圈首页', 'primary');
+      buttons.push({ rect: homeRect, action: 'supply-home' });
+      var backRect = { x: rowX + rowW - backW, y: y + panelH - 44, w: backW, h: 36 };
+      drawButton(ctx, theme, backRect, '关闭', 'soft');
+      buttons.push({ rect: backRect, action: 'supply-close' });
+    } else {
+      var backRect = { x: cx - 60, y: y + panelH - 44, w: 120, h: 34 };
+      drawButton(ctx, theme, backRect, '关闭', 'primary');
+      buttons.push({ rect: backRect, action: 'supply-close' });
+    }
+  } else {
+    var gap = 8;
+    var cardW = (panelW - 28 - gap * 2) / 3;
+    var cardY = y + 72, cardH = 196;
+    for (var j = 0; j < ids.length && j < 3; j++) {
+      var id = ids[j];
+      var meta = metas[id] || { name: id, desc: '' };
+      var cardX = rowX + j * (cardW + gap);
+      ctx.fillStyle = hexAlpha(accent, 0.08);
+      roundRect(ctx, cardX, cardY, cardW, cardH, 16);
+      ctx.fill();
+      ctx.strokeStyle = hexAlpha(accent, 0.25);
+      ctx.lineWidth = 1;
+      roundRect(ctx, cardX + 0.5, cardY + 0.5, cardW - 1, cardH - 1, 16);
+      ctx.stroke();
+      var avS = 42;
+      ctx.fillStyle = hexAlpha(accent, 0.2);
+      ctx.beginPath();
+      ctx.arc(cardX + cardW / 2, cardY + 40, avS / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = deep;
+      ctx.font = '700 16px sans-serif';
+      ctx.fillText(String(meta.name || id).slice(0, 1), cardX + cardW / 2, cardY + 40.5);
+      ctx.fillStyle = theme.text;
+      ctx.font = '700 13px sans-serif';
+      ctx.fillText(meta.name || id, cardX + cardW / 2, cardY + 82);
+      var descFit = fitText(ctx, String(meta.desc || ''), cardW - 12, 10.5, 8, '500');
+      ctx.fillStyle = muted;
+      ctx.font = '500 ' + descFit.size + 'px sans-serif';
+      ctx.fillText(descFit.text, cardX + cardW / 2, cardY + 112);
+      ctx.fillStyle = deep;
+      ctx.font = '500 10px sans-serif';
+      ctx.fillText('已有 ×' + (bag[id] || 0), cardX + cardW / 2, cardY + cardH - 22);
+      buttons.push({ rect: { x: cardX, y: cardY, w: cardW, h: cardH }, action: 'supply-choose', id: id });
+    }
+    var back2 = { x: cx - 60, y: y + panelH - 44, w: 120, h: 34 };
+    drawButton(ctx, theme, back2, '返回', 'primary');
+    buttons.push({ rect: back2, action: 'supply-back' });
+  }
+  ctx.restore();
+  return { buttons: buttons, panelRect: { x: x, y: y, w: panelW, h: panelH } };
+}
+
+/** 道具使用弹窗：从背包选 1 个降难度道具重开本关 */
+function drawItemUse(ctx, width, height, theme, info, safeTop, safeBottom, menuButton) {
+  var d = info || {};
+  var ic = d.items || {};
+  var metas = ic.meta || {};
+  var ids = ic.ids || ['time', 'ease', 'hint'];
+  var bag = d.bag || {};
+  var buttons = [];
+  ctx.save();
+  ctx.fillStyle = 'rgba(45,58,74,0.5)';
+  ctx.fillRect(0, 0, width, height);
+  var panelW = Math.min(width * 0.92, 400);
+  var minTop = overlayTop(safeTop, menuButton);
+  var panelH = Math.min(300, height - minTop - (safeBottom || 0) - 12);
+  var x = (width - panelW) / 2;
+  var y = Math.max(minTop, (height - panelH) / 2 - 4);
+  var cx = x + panelW / 2;
+  var accent = theme.primary || theme.primaryDark || '#5AA9E6';
+  var deep = theme.primaryDark || accent;
+  var muted = theme.textMuted || 'rgba(110,130,150,0.9)';
+  ctx.fillStyle = theme.surface;
+  roundRect(ctx, x, y, panelW, panelH, 22);
+  ctx.fill();
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = theme.text;
+  ctx.font = '700 19px sans-serif';
+  ctx.fillText('用道具降难度', x + 20, y + 28);
+  ctx.fillStyle = muted;
+  ctx.font = '500 11px sans-serif';
+  ctx.fillText('选一个道具，轻松重开本关', x + 20, y + 49);
+
+  var rowX = x + 14, rowW = panelW - 28;
+  for (var i = 0; i < ids.length && i < 3; i++) {
+    var id = ids[i];
+    var meta = metas[id] || { name: id, desc: '' };
+    var count = bag[id] || 0;
+    var ry = y + 68 + i * 56;
+    var enabled = count > 0;
+    ctx.fillStyle = enabled ? hexAlpha(accent, 0.09) : 'rgba(140,155,175,0.05)';
+    roundRect(ctx, rowX, ry, rowW, 48, 14);
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = enabled ? theme.text : muted;
+    ctx.font = '700 13px sans-serif';
+    ctx.fillText(meta.name || id, rowX + 14, ry + 17);
+    ctx.fillStyle = muted;
+    ctx.font = '500 10px sans-serif';
+    ctx.fillText(meta.desc || '', rowX + 14, ry + 34);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = enabled ? deep : muted;
+    ctx.font = '700 12px sans-serif';
+    ctx.fillText('×' + count, rowX + rowW - 14, ry + 24);
+    if (enabled) buttons.push({ rect: { x: rowX, y: ry, w: rowW, h: 48 }, action: 'item-use', id: id });
+  }
+  var closeRect = { x: cx - 60, y: y + panelH - 44, w: 120, h: 34 };
+  drawButton(ctx, theme, closeRect, '取消', 'primary');
+  buttons.push({ rect: closeRect, action: 'itemuse-close' });
+  ctx.restore();
+  return { buttons: buttons, panelRect: { x: x, y: y, w: panelW, h: panelH } };
 }
 
 /** 通关奖励演出：泡泡散开 + 标题浮出 */
@@ -7281,6 +8114,9 @@ module.exports = {
   drawStages: drawStages,
   drawGuideOverlay: drawGuideOverlay,
   drawLeaderboard: drawLeaderboard,
+  drawRankHelp: drawRankHelp,
+  drawSupply: drawSupply,
+  drawItemUse: drawItemUse,
   drawSkinTip: drawSkinTip,
   drawSkinBadge: drawSkinBadge,
   drawBlowPark: drawBlowPark,
@@ -7318,8 +8154,15 @@ var park = null;         // 泡泡乐园 / 泡泡墙
 var rewardFx = null;     // 通关奖励演出
 var pendingModal = null; // 演出结束后再弹出的关键节点弹窗
 var pendingAutoNext = null; // 演出结束后自动进下一关（普通关）
-var failStreak = 0;         // 同一关连续失败次数，达 3 次后给卡关锦囊
+var failStreak = 0;         // 同一关连续失败次数，达 3 次后给卡关锦囊，达 5 次触发道具兜底
 var failStageLevel = 0;     // 记录连续失败对应的关卡
+var supplyPick = null;      // 今日补给三选一视图：null | 'daily' | 'ad'
+var supplyFrom = 'home';    // 补给页来源：home | play | fail
+var pausedModal = null;     // 打开补给/道具页时暂存的弹窗，关闭后恢复
+var supplyPanelRect = null; // 补给面板区域，用于点遮罩关闭
+var itemUseFrom = 'play';   // 道具使用页来源
+var itemUsePanelRect = null;
+var stageBoost = null;      // 本关生效的降难度道具 id
 var slowUntil = 0;       // 金泡泡慢动作截止时间
 var firstPopGuide = null;// 新手首爆引导 {born}
 var stageGain = 0;       // 本关通关积分（结算翻倍用）
@@ -7358,11 +8201,15 @@ function rollDailyChip(now) {
   dailyChipCurrent = pool[Math.floor(Math.random() * pool.length)];
 }
 function dailyChipLabel(now) {
-  if (logic.canClaimDaily(record, now)) {
-    return { label: '泡泡圈&今日任务', ready: true };
+  var canSticker = logic.canClaimDaily(record, now);
+  var it = logic.itemStatus(record, config, now);
+  // 红点规则：贴纸 / 今日道具 / 广告道具仍有可领时亮，全部完成后消失
+  var dot = canSticker || it.canClaim || (it.canAd && platform.canShowRewarded(config.ads));
+  if (canSticker) {
+    return { label: '泡泡圈&今日任务', ready: true, dot: dot };
   }
   if (!dailyChipCurrent) rollDailyChip(now);
-  return { label: dailyChipCurrent, ready: false };
+  return { label: dailyChipCurrent, ready: false, dot: dot };
 }
 
 /** 首页副标题：未领固定引导领贴纸；已领后每次回首页随机一条关卡金句，避开上一条 */
@@ -7405,7 +8252,8 @@ function rollBubbleStyle() {
 }
 
 // 浏览器预览支持 preview.html?reset=1 一键清空本地存档，从零开始体验
-if (typeof location !== 'undefined' && typeof window !== 'undefined' &&
+var IS_PREVIEW = typeof location !== 'undefined' && typeof window !== 'undefined';
+if (IS_PREVIEW &&
     location.search && location.search.indexOf('reset=1') >= 0) {
   try {
     window.localStorage.removeItem(config.storage.record);
@@ -7459,6 +8307,21 @@ var particles = [];
 var ripples = [];
 var flashes = [];
 var combos = [];
+
+// 大连爆重震动：新手首爆之后改为「偶尔来一下」，四条件同时满足才触发，不写存档
+var BIG_COMBO_MIN = 13;
+var BIG_COMBO_COOLDOWN = 20000;
+var BIG_COMBO_PER_RUN = 2;
+var BIG_COMBO_RUN_GAP = 3; // 触发后至少间隔 3 局才允许再次出现
+var bigComboRunCount = 0;
+var lastBigComboAt = 0;    // 跨局保留，保证「距上次 ≥20 秒」真的跨局生效
+var bigComboRunId = 0;
+var lastBigComboRunId = -999;
+
+function beginComboRun() {
+  bigComboRunId++;
+  bigComboRunCount = 0;
+}
 
 var sys = platform.getSystemInfo();
 
@@ -7631,6 +8494,137 @@ function syncEndlessBest() {
   return false;
 }
 
+// ============ 图鉴排行榜（泡泡图鉴悬浮球入口） ============
+var albumRows = null;        // 图鉴排行榜缓存行
+var albumStatus = 'idle';    // idle | loading | done | fail
+var rankHelpPanelRect = null; // 等级说明面板区域，用于点遮罩关闭
+var rankHelpCards = null;      // 等级说明 12 张档位卡片区域，点击反馈用
+var rankHelpTip = null;        // 等级说明里点非当前档的小提示 { text, sub, card, born }
+var rankHelpTipLast = -1;      // 同一档上次抽到的提示语下标，避开连续重复
+var RANK_HELP_TIP_MS = 2600;
+var rankHelpTiersCache = null;
+
+/** 12 大档专属升级提示语池：点非当前档随机抽一句，避开上一句 */
+var RANK_TIER_LINES = [
+  ['再攒一点，嫩芽就要破土了', '从这一颗开始，慢慢长大'],
+  ['解锁水灵泡，连爆会变得更顺滑', '水面一亮，手感就来了'],
+  ['点亮会发光的萤火泡，夜里最亮的那颗', '微光成炬，下一档就开始闪耀'],
+  ['召唤指尖起舞的小精灵', '精灵现身，连爆更从容'],
+  ['让星尘落满身上，开始真正闪耀', '攒够星光，解锁璀璨星尘'],
+  ['温柔月光加身，越战越稳', '清辉满身，静水流深'],
+  ['把整条银河收进指尖', '星河滚烫，解锁高手之名'],
+  ['极光加身，绚烂全场', '光影流转，指尖封神'],
+  ['走进传说，成为全服见证的神话', '神话之名，只差这一步'],
+  ['浴火重生，展开凤翼', '百鸟朝凤，独占鳌头'],
+  ['青龙现世，四方震动', '龙腾四海，登顶前最后一关'],
+  ['抵达没有尽头的泡泡之巅', '永恒之光，从此上不封顶']
+];
+
+/** 排行榜总开关：预览与线上都严格跟随 config.leaderboard.enabled（单机审核期间整体关闭） */
+function lbOn() {
+  return !!(config.leaderboard && config.leaderboard.enabled);
+}
+
+/** 图鉴排行榜开关：跟随 album.enabled，不随预览强制开启 */
+function albumRankOn() {
+  var lb = config.leaderboard || {};
+  if (!lbOn()) return false;
+  return !!(lb.album && lb.album.enabled);
+}
+
+/** 拉取图鉴排行榜：先上报我的收藏数，再读取前 N 名；浏览器预览无云环境时用演示数据看效果 */
+function loadAlbumRank() {
+  if (!albumRankOn()) { albumStatus = 'fail'; return; }
+  var cfg = (config.leaderboard && config.leaderboard.album) || {};
+  albumStatus = 'loading';
+  albumRows = null;
+  var myVal = (record.walls && record.walls.length) || 0;
+  platform.cloudRankSubmit(cfg.collection, myVal, record.nickname || '泡泡玩家', function () {
+    platform.cloudRankFetch(cfg.collection, cfg.limit || 30, function (err, rows) {
+      if (!err && rows && rows.length) { albumRows = rows; albumStatus = 'done'; return; }
+      if (IS_PREVIEW) { albumRows = demoAlbumRows(myVal); albumStatus = 'done'; return; }
+      albumStatus = 'fail';
+      if (err) console.warn('[rank] album fetch failed', err);
+    });
+  });
+}
+
+/** 预览演示数据：示例玩家 + 自己的收藏数排序插入，仅浏览器预览可见 */
+function demoAlbumRows(myVal) {
+  var demo = [
+    { nickname: '泡泡圈圈', score: 18 },
+    { nickname: '彩虹小分队', score: 14 },
+    { nickname: 'Momo', score: 11 },
+    { nickname: '阿泡', score: 8 },
+    { nickname: '星河旅行者', score: 6 },
+    { nickname: '豆豆', score: 4 },
+    { nickname: '软糖软糖', score: 2 }
+  ];
+  var rows = demo.slice();
+  rows.push({ nickname: record.nickname || '泡泡玩家', score: myVal, isSelf: true });
+  rows.sort(function (a, b) { return b.score - a.score; });
+  return rows;
+}
+
+/** 收藏数变化后静默上报图鉴榜（生产环境） */
+function syncAlbumRank() {
+  var lb = config.leaderboard || {};
+  if (IS_PREVIEW || !lb.enabled || !lb.album || !lb.album.enabled) return;
+  platform.cloudRankSubmit(lb.album.collection, (record.walls && record.walls.length) || 0,
+    record.nickname || '泡泡玩家', function () {});
+}
+
+/** 等级说明弹窗数据：12 大档名称 + 三个小阶门槛 */
+function rankHelpTiers() {
+  if (rankHelpTiersCache) return rankHelpTiersCache;
+  var ranks = config.ranks || [];
+  var tiers = [];
+  for (var t = 0; t * 3 + 2 < ranks.length && t < 12; t++) {
+    tiers.push({
+      name: ranks[t * 3].name,
+      mins: [ranks[t * 3].min, ranks[t * 3 + 1].min, ranks[t * 3 + 2].min]
+    });
+  }
+  rankHelpTiersCache = tiers;
+  return tiers;
+}
+
+/** 点等级说明里非当前档卡片的 tips：专属提示语随机 + 进度差额 */
+function rankHelpTipFor(index) {
+  var tiers = rankHelpTiers();
+  var tier = tiers[index];
+  if (!tier) return null;
+  var mins = tier.mins || [];
+  var score = record.score || 0;
+  var numerals = ['Ⅰ', 'Ⅱ', 'Ⅲ'];
+  var pool = RANK_TIER_LINES[index] || [];
+  var pick = 0;
+  if (pool.length > 1) {
+    pick = Math.floor(Math.random() * pool.length);
+    if (pick === rankHelpTipLast) pick = (pick + 1) % pool.length;
+  }
+  rankHelpTipLast = pick;
+
+  var sub = '', tag = '', progress = 0;
+  if (score >= (mins[2] || 0)) {
+    tag = '已全部达成';
+    sub = tier.name + ' · 三阶已全部达成';
+    progress = 1;
+  } else if (score >= (mins[0] || 0)) {
+    var nextIdx = score >= (mins[1] || 0) ? 2 : 1;
+    var nextMin = mins[nextIdx] || 0;
+    tag = '再攒 ' + fmtNum(nextMin - score) + ' 分';
+    sub = '已达成 · 再攒 ' + fmtNum(nextMin - score) + ' 分升 ' + numerals[nextIdx];
+    progress = nextMin > mins[0] ? Math.max(0, Math.min(1, (score - mins[0]) / (nextMin - mins[0]))) : 1;
+  } else {
+    var firstMin = mins[0] || 0;
+    tag = '还差 ' + fmtNum(firstMin - score) + ' 分';
+    sub = '还差 ' + fmtNum(firstMin - score) + ' 分解锁 ' + tier.name;
+    progress = firstMin > 0 ? Math.max(0, Math.min(1, score / firstMin)) : 1;
+  }
+  return { text: pool[pick] || tier.name, sub: sub, tag: tag, progress: progress };
+}
+
 /** 关闭泡泡排行榜：从首页打开回首页，从无尽界面打开回无尽 */
 function closeBoard() {
   boardFromHome = false;
@@ -7645,7 +8639,7 @@ function closeBoard() {
   }
 }
 
-function startStage(cleared) {
+function startStage(cleared, itemId) {
   // 闯关线到 60 关收束：再点闯关直接进无尽刷连爆分
   if (!logic.canStartStage(cleared, config)) {
     startEndless();
@@ -7653,12 +8647,14 @@ function startStage(cleared) {
   }
   rollBubbleStyle();
   rollDailyChip(Date.now());
-  stageState = logic.createStage(config, cleared, playField(), Math.random, Date.now(), false);
+  stageBoost = itemId || null;
+  stageState = logic.createStage(config, cleared, playField(), Math.random, Date.now(), false, stageBoost);
   endlessGame = null;
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null; park = null; rewardFx = null; pendingModal = null; pendingAutoNext = null;
   wallFromHome = false;
   stageGain = 0; stageDoubled = false;
+  beginComboRun();
   firstPopGuide = record.cleared === 0 && !record.feltBigCombo ? { born: Date.now() } : null;
   lastQuoteAt = Date.now();
   // 换关重置连续失败计数；重试本关保留，达 3 次后在界面给卡关锦囊
@@ -7675,6 +8671,7 @@ function startRelax() {
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null;
   park = null;
+  beginComboRun();
   screen = 'relax'; mode = 'relax';
 }
 
@@ -7733,8 +8730,112 @@ function claimToday() {
   };
 }
 
+function supplyToast(text) {
+  skinTip = { text: text, born: Date.now(), duration: 2000 };
+}
+
+function openSupply(from) {
+  supplyFrom = from || 'home';
+  supplyPick = null;
+  pausedModal = modal;
+  modal = null;
+  screen = 'supply';
+}
+
+function closeSupply() {
+  var from = supplyFrom;
+  supplyPick = null;
+  supplyPanelRect = null;
+  modal = pausedModal;
+  pausedModal = null;
+  screen = from === 'home' ? 'home' : (from === 'fail' ? 'play' : from);
+  if (from === 'home') rollHomeTagline(Date.now());
+}
+
+function openItemUse(from) {
+  itemUseFrom = from || 'play';
+  pausedModal = modal;
+  modal = null;
+  screen = 'itemuse';
+}
+
+function closeItemUse() {
+  itemUsePanelRect = null;
+  screen = itemUseFrom;
+  modal = pausedModal;
+  pausedModal = null;
+}
+
+function onSupplyAction(a, id) {
+  var now = Date.now();
+  if (a === 'supply-close') { closeSupply(); return; }
+  if (a === 'supply-home') {
+    pausedModal = null; modal = null; supplyPanelRect = null;
+    if (mode === 'endless') { syncEndlessBest(); persistScore(); }
+    startHome();
+    return;
+  }
+  if (a === 'supply-back') { supplyPick = null; return; }
+  if (a === 'supply-sticker') {
+    var before = logic.rankInfo(record.score, config);
+    var n = logic.claimDaily(record, config, now);
+    if (!n) { supplyToast('今天已经领过了，明天再来'); return; }
+    var after = logic.rankInfo(record.score, config);
+    persistScore();
+    rollDailyChip(now);
+    rollHomeTagline(now);
+    supplyToast('泡泡贴纸 +' + n + ' · 签到积分 +' + logic.dailyScoreBonus(record, config) +
+      (after.index > before.index ? ' · 升段位啦！' : ''));
+    return;
+  }
+  if (a === 'supply-pick-daily') {
+    if (!logic.itemStatus(record, config, now).canClaim) { supplyToast('今日道具已领，明天再来'); return; }
+    supplyPick = 'daily';
+    return;
+  }
+  if (a === 'supply-ad') {
+    if (!logic.itemStatus(record, config, now).canAd) { supplyToast('今天的广告道具已解锁'); return; }
+    if (!platform.canShowRewarded(config.ads)) { supplyToast('广告暂不可用'); return; }
+    platform.showRewardedVideo(config.ads, function (watched, err) {
+      if (!watched) {
+        supplyToast(err ? platform.adFailMessage(err) : '看完广告才能解锁道具');
+        return;
+      }
+      supplyPick = 'ad';
+    });
+    return;
+  }
+  if (a === 'supply-choose') {
+    var ok = supplyPick === 'daily'
+      ? logic.claimDailyItem(record, id, config, now)
+      : logic.claimAdItem(record, id, config, now);
+    if (!ok) { supplyToast('本次机会已用完'); supplyPick = null; return; }
+    saveRecord();
+    supplyPick = null;
+    var meta = (config.items && config.items.meta && config.items.meta[id]) || {};
+    supplyToast('获得「' + (meta.name || '道具') + '」· 卡关时可用来降难度');
+    return;
+  }
+  if (a === 'item-use') {
+    if (!record.items || !(record.items[id] > 0)) return;
+    record.items[id] -= 1;
+    saveRecord();
+    pausedModal = null;
+    modal = null;
+    screen = 'play';
+    startStage(record.cleared, id);
+    var m = (config.items && config.items.meta && config.items.meta[id]) || {};
+    skinTip = { text: '已使用「' + (m.name || '道具') + '」· 本关难度已降低', born: Date.now(), duration: 1800 };
+    return;
+  }
+  if (a === 'itemuse-close') { closeItemUse(); }
+}
+
 function refreshWall(viewAlbum, albumPage) {
+  // 重排期间保留提示条（贴纸提示/擦除提示），不被 startWall 清掉
+  var keepTip = skinTip;
   startWall();
+  skinTip = keepTip;
   if (park && typeof viewAlbum === 'number') park.viewAlbum = viewAlbum;
   if (park && typeof albumPage === 'number') park.albumPage = albumPage;
 }
@@ -7742,7 +8843,9 @@ function refreshWall(viewAlbum, albumPage) {
 function syncWallLayout() {
   if (!park || park.kind !== 'wall' || park.viewAlbum !== -1) return;
   var needAd = canOfferStickerAd();
-  if (!!park.needAdLayout === !!needAd) return;
+  var want = playField();
+  var sizeChanged = !park.field || Math.abs(park.field.h - want.h) > 0.5 || Math.abs(park.field.w - want.w) > 0.5;
+  if (!!park.needAdLayout === !!needAd && !sizeChanged) return;
   saveWall();
   refreshWall(-1);
 }
@@ -7794,6 +8897,7 @@ function confirmArchiveWall() {
   var replacing = park.walls && park.walls.length >= 20;
   if (!parkLogic.archiveWall(park)) return;
   saveWall();
+  syncAlbumRank(); // 收藏数变化后静默上报图鉴排行榜
   wallManageMode = false;
   wallShowHidden = false;
   var pageSize = render.albumPageSize(park.field);
@@ -7905,6 +9009,7 @@ function startEndless() {
   endlessGame = logic.createGame(config, playField(), Math.random, Date.now(), { speed: 1, mainColor: null });
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null; pendingAutoNext = null;
+  beginComboRun();
   screen = 'endless'; mode = 'endless';
 }
 
@@ -8133,16 +9238,38 @@ function onStageFailed() {
     if (failStageLevel === stage.level) failStreak++;
     else { failStageLevel = stage.level; failStreak = 1; }
   }
+  var now = Date.now();
   var canRevive = platform.canOfferRevive(config.ads) && stageState && !stageState.revived;
+  var itemSt = logic.itemStatus(record, config, now);
+  var failGoal = Math.max(2, Number(config.items && config.items.failUnlock) || 5);
   var lines = canRevive
     ? ['第 ' + stage.level + ' 关 · ' + stage.name, '重试会清空本关进度，看广告可保留进度']
     : ['第 ' + stage.level + ' 关 · ' + stage.name, '重试会清空本关进度，再来一次'];
   if (failStreak >= 3) lines.push('底部「卡关锦囊」已更新，照着打更稳');
+  // 同关连续失败达阈值：首次直接送应急道具并提醒明天主动领；之后没道具时持续引导去领
+  var todayKey = logic.dayKey(now);
+  var gift = null;
+  if (failStreak >= failGoal && record.emergencyDate !== todayKey) {
+    gift = logic.grantEmergencyItem(record, config, now);
+    record.emergencyDate = todayKey;
+    saveRecord();
+    itemSt = logic.itemStatus(record, config, now);
+  }
+  if (gift) {
+    var gName = (config.items && config.items.meta && config.items.meta[gift]
+      && config.items.meta[gift].name) || '道具';
+    lines.push('已送 1 个「' + gName + '」帮你过这关，明天记得自己来领哦');
+  } else if (failStreak >= failGoal && itemSt.total === 0) {
+    lines.push('连着卡住啦，去「今日补给」领个道具帮一把');
+  }
+  var primary = null;
+  if (itemSt.total > 0) primary = { label: '用道具降难度', action: 'itemuse' };
+  else if (failStreak >= failGoal) primary = { label: '去今日补给领道具', action: 'supply-guide' };
   modal = {
     title: '差一点！', accent: config.theme.fail,
     lines: lines,
     extra: canRevive ? { label: '看广告复活', action: 'revive' } : null,
-    primary: null,
+    primary: primary,
     secondary: { label: '重试本关', action: 'retry' }
   };
 }
@@ -8215,6 +9342,14 @@ function onParkEnd() {
 function handleModalAction(action) {
   if (action === 'revive') {
     reviveCurrentStage();
+    return;
+  }
+  if (action === 'itemuse') {
+    openItemUse('fail');
+    return;
+  }
+  if (action === 'supply-guide') {
+    openSupply('fail');
     return;
   }
   if (action === 'double-score') {
@@ -8292,7 +9427,8 @@ function buildStageHud(now) {
     score: record.score || 0,
     rankLabel: rk.name,
     dailyLabel: chip.label,
-    dailyReady: chip.ready
+    dailyReady: chip.ready,
+    dailyDot: chip.dot
   };
 }
 
@@ -8326,6 +9462,8 @@ function buildParkHud(now) {
 function buildWallHud() {
   var albumCount = park && park.walls ? park.walls.length : ((record.walls && record.walls.length) || 0);
   var stickers = park ? park.stickers : (record.stickers || 0);
+  // 图鉴榜悬浮球只出现在拼图主视图（viewAlbum === -1），且高度足够时才展示
+  if (park) park.showAlbumFab = albumRankOn() && park.viewAlbum === -1;
   var stats;
   if (park && park.viewAlbum === -1) {
     var cur = parkLogic.currentShape(park);
@@ -8361,7 +9499,10 @@ function buildWallHud() {
     wallHint: wallHint(),
     wallStats: stats,
     viewAlbum: park ? park.viewAlbum : -1,
-    albumCount: albumCount
+    albumCount: albumCount,
+    // 图鉴榜悬浮球：贴右缘、垂直居中在图鉴条带内
+    albumRankOn: albumRankOn(),
+    sample: (park && park.viewAlbum === -1 && park.sample && park.sample.h >= 96) ? park.sample : null
   };
 }
 
@@ -8374,7 +9515,7 @@ function buildEndlessHud() {
     maxCombo: endlessGame ? endlessGame.maxCombo : 0,
     screenH: sys.height, // 无尽榜悬浮球垂直居中用
     // 单机审核期间排行榜关闭：无尽榜悬浮球自动隐藏
-    endlessRankOn: !!(lb.enabled && lb.endless && lb.endless.enabled)
+    endlessRankOn: lbOn() && (!!lb.endless && lb.endless.enabled !== false)
   };
 }
 
@@ -8382,12 +9523,13 @@ function buildEndlessHud() {
 
 function draw(now) {
   var theme = activeTheme();
+  var homeBackdrop = screen === 'home' || (screen === 'supply' && supplyFrom === 'home');
   ctx.save();
   ctx.scale(sys.dpr, sys.dpr);
   render.drawBackground(ctx, sys.width, sys.height, theme, now);
   buttons = [];
 
-  if (screen === 'home') {
+  if (homeBackdrop) {
     var homeInfo = logic.homeStatus(record, config, now);
     homeInfo.tagline = homeTagline(now);
     homeInfo.highlightWall = record.cleared === 0 && !record.visitedWall;
@@ -8407,7 +9549,7 @@ function draw(now) {
   }
 
   // 首页不叠任何游戏内 HUD / 泡泡 / 提示，避免倒计时、关卡标题压在段位卡片上
-  if (screen !== 'home') {
+  if (!homeBackdrop) {
     if (mode === 'park' && park) {
       var parkSkin = park.bubbleSkin || 'classic';
       if (park.kind === 'burst') render.drawBurstPark(ctx, park, theme, now, colorOf, parkSkin);
@@ -8483,18 +9625,19 @@ function draw(now) {
           : (mode === 'wall' ? buildWallHud() : buildEndlessHud())));
     var hud = render.drawHud(ctx, sys.width, theme, hudInfo, sys.safeTop, sys.menuButton);
     // 排行榜覆盖期间屏蔽底层 HUD 按钮，避免遮挡/穿透误触
-    if (screen !== 'board') {
+    if (screen !== 'board' && screen !== 'supply' && screen !== 'itemuse') {
       if (hud.levelButton) buttons.push({ rect: hud.levelButton, action: 'stages' });
       if (hud.skinButton) buttons.push({ rect: hud.skinButton, action: 'stages' });
       if (hud.backButton) buttons.push({ rect: hud.backButton, action: 'wall-done' });
       if (hud.playButton) buttons.push({ rect: hud.playButton, action: 'go-play' });
       if (hud.homeButton) buttons.push({ rect: hud.homeButton, action: 'endless-home' });
       if (hud.rankButton) buttons.push({ rect: hud.rankButton, action: 'endless-rank' });
-      if (hud.dailyButton) buttons.push({ rect: hud.dailyButton, action: 'home' });
+      if (hud.albumRankButton) buttons.push({ rect: hud.albumRankButton, action: 'album-rank' });
+      if (hud.dailyButton) buttons.push({ rect: hud.dailyButton, action: 'supply' });
     }
 
     render.drawQuote(ctx, sys.width, sys.height, theme, quote, now);
-    if (screen !== 'stages' && screen !== 'board' && !modal) {
+    if (screen !== 'stages' && screen !== 'board' && screen !== 'supply' && screen !== 'itemuse' && !modal) {
       var hintText = '';
       var stuck = false;
       if (mode === 'play') {
@@ -8538,13 +9681,66 @@ function draw(now) {
       endlessRows: endlessRows,
       endlessStatus: endlessRankStatus,
       endlessBest: record.endlessBest || 0,
-      onlyEndless: boardTab === 'endless'
+      albumRows: albumRows,
+      albumStatus: albumStatus,
+      albumCount: (record.walls && record.walls.length) || 0,
+      onlyEndless: boardTab === 'endless',
+      onlyAlbum: boardTab === 'album'
     }, sys.safeTop, sys.safeBottom, sys.menuButton);
     boardPanelRect = board.panelRect;
     buttons.push({ rect: board.backButton, action: 'board-close' });
     buttons.push({ rect: board.closeButton, action: 'board-close' });
     if (board.tabs.friend) buttons.push({ rect: board.tabs.friend, action: 'board-tab-friend' });
     if (board.tabs.national) buttons.push({ rect: board.tabs.national, action: 'board-tab-national' });
+  }
+
+  if (screen === 'rankhelp') {
+    if (rankHelpTip && now - rankHelpTip.born > RANK_HELP_TIP_MS) rankHelpTip = null;
+    var helpPanel = render.drawRankHelp(ctx, sys.width, sys.height, theme, {
+      rank: logic.rankInfo(record.score, config),
+      mascotImg: rankMascotImg,
+      mascotImgs: rankMascotImgs,
+      tiers: rankHelpTiers(),
+      infStep: (config.rankInfinite && config.rankInfinite.stepScore) || 39000,
+      tip: rankHelpTip ? rankHelpTip.text : null,
+      tipSub: rankHelpTip ? rankHelpTip.sub : null,
+      tipCard: rankHelpTip ? rankHelpTip.card : -1,
+      tipAge: rankHelpTip ? (now - rankHelpTip.born) : 0,
+      tipDuration: RANK_HELP_TIP_MS,
+      tipTag: rankHelpTip ? rankHelpTip.tag : null,
+      tipProgress: typeof rankHelpTip === 'object' && rankHelpTip ? rankHelpTip.progress : 0
+    }, sys.safeTop, sys.safeBottom, sys.menuButton);
+    rankHelpPanelRect = helpPanel.panelRect;
+    rankHelpCards = helpPanel.cards || null;
+    buttons.push({ rect: helpPanel.backButton, action: 'rankhelp-close' });
+    buttons.push({ rect: helpPanel.closeButton, action: 'rankhelp-close' });
+  }
+
+  if (screen === 'supply') {
+    var itSt = logic.itemStatus(record, config, now);
+    var sp = render.drawSupply(ctx, sys.width, sys.height, theme, {
+      pick: supplyPick,
+      canClaimSticker: logic.canClaimDaily(record, now),
+      reward: logic.dailyReward(config),
+      bonus: logic.dailyScoreBonus(record, config),
+      canClaimItem: itSt.canClaim,
+      canAd: itSt.canAd && platform.canShowRewarded(config.ads),
+      adOn: platform.canShowRewarded(config.ads),
+      showHome: supplyFrom === 'play' || supplyFrom === 'endless',
+      bag: itSt.bag,
+      items: config.items
+    }, sys.safeTop, sys.safeBottom, sys.menuButton);
+    supplyPanelRect = sp.panelRect;
+    sp.buttons.forEach(function (b) { buttons.push(b); });
+  }
+
+  if (screen === 'itemuse') {
+    var useSt = logic.itemStatus(record, config, now);
+    var iu = render.drawItemUse(ctx, sys.width, sys.height, theme, {
+      bag: useSt.bag, items: config.items
+    }, sys.safeTop, sys.safeBottom, sys.menuButton);
+    itemUsePanelRect = iu.panelRect;
+    iu.buttons.forEach(function (b) { buttons.push(b); });
   }
 
   if (mode === 'wall' && !modal && screen === 'wall' && park) {
@@ -8655,7 +9851,9 @@ function draw(now) {
   }
 
   if (rewardFx) render.drawRewardFx(ctx, sys.width, sys.height, theme, rewardFx, now);
-  render.drawSkinTip(ctx, sys.width, sys.height, theme, skinTip, now);
+  // 泡泡墙场景提示条画在拼图板中央，避免压住下方图鉴条带；其他场景维持 72% 高度
+  var tipAnchorY = (mode === 'wall' && park && park.board) ? park.board.y + park.board.h * 0.45 : 0;
+  render.drawSkinTip(ctx, sys.width, sys.height, theme, skinTip, now, tipAnchorY);
 
   // 新手首爆引导：开局 10 秒还没破第一颗，圈住一颗泡泡做示范
   if (!modal && !rewardFx && firstPopGuide && mode === 'play' && screen === 'play'
@@ -8703,7 +9901,8 @@ function onPointerStart(x, y) {
       if (!wasFull && parkLogic.wallFull(park)) {
         skinTip = { text: '格子用完了，还可以改颜色或收藏', born: Date.now(), duration: 2000 };
       } else if (beforeStickers <= 0 && strokeAfter === 'paint' && placedAfter === beforePlaced) {
-        skinTip = { text: '泡泡贴纸用完啦，可擦除重贴或看广告领取', born: Date.now(), duration: 1800 };
+        var tips = ['泡泡贴纸用完啦，可擦除重贴或看广告领取', '泡泡贴纸用完了，去闯关赢泡泡贴纸吧'];
+        skinTip = { text: tips[Math.floor(Math.random() * tips.length)], born: Date.now(), duration: 1800 };
       }
     }
     return;
@@ -8733,6 +9932,20 @@ function onTap(x, y) {
 
   if (rewardFx) return;
 
+  // 今日补给 / 道具使用覆盖页优先，且不受底层弹窗影响
+  if (screen === 'supply' || screen === 'itemuse') {
+    for (var sc = 0; sc < buttons.length; sc++) {
+      if (!hit(buttons[sc].rect, x, y)) continue;
+      var sa = buttons[sc].action;
+      if (sa.indexOf('supply-') !== 0 && sa !== 'item-use' && sa !== 'itemuse-close') continue;
+      onSupplyAction(sa, buttons[sc].id);
+      return;
+    }
+    if (screen === 'supply' && supplyPanelRect && !hit(supplyPanelRect, x, y)) { closeSupply(); return; }
+    if (screen === 'itemuse' && itemUsePanelRect && !hit(itemUsePanelRect, x, y)) { closeItemUse(); return; }
+    return;
+  }
+
   // 模态弹窗优先
   if (modal) {
     for (var m = 0; m < buttons.length; m++) {
@@ -8748,7 +9961,8 @@ function onTap(x, y) {
     for (var h = 0; h < buttons.length; h++) {
       if (!hit(buttons[h].rect, x, y)) continue;
       var homeAct = buttons[h].action;
-      if (homeAct === 'home-claim') { claimToday(); return; }
+      if (homeAct === 'home-supply') { openSupply('home'); return; }
+      if (homeAct === 'home-claim') { openSupply('home'); return; }
       if (homeAct === 'home-wall') {
         wallFromHome = true;
         if (!record.visitedWall) {
@@ -8759,9 +9973,8 @@ function onTap(x, y) {
         return;
       }
       if (homeAct === 'home-rank') {
-        var lb = config.leaderboard || {};
-        if (!lb.enabled) return;
-        platform.postRankScore(lb.dir, lb.key, record.score || 0);
+        if (!lbOn()) return;
+        platform.postRankScore(config.leaderboard.dir, config.leaderboard.key, record.score || 0);
         boardTab = 'friend';
         boardFromHome = true;
         boardFromEndless = false;
@@ -8769,6 +9982,7 @@ function onTap(x, y) {
         screen = 'board';
         return;
       }
+      if (homeAct === 'rank-help') { screen = 'rankhelp'; rankHelpTip = null; return; }
       if (homeAct === 'home-endless') { startEndless(); return; }
       if (homeAct === 'home-play') { startStage(record.cleared); return; }
       return;
@@ -8777,11 +9991,15 @@ function onTap(x, y) {
   }
 
   // 覆盖页
-  if (screen === 'stages' || screen === 'board') {
+  if (screen === 'stages' || screen === 'board' || screen === 'rankhelp') {
     for (var k = 0; k < buttons.length; k++) {
       if (hit(buttons[k].rect, x, y)) {
         var a = buttons[k].action;
+        // 排行榜/等级说明弹窗打开时忽略底层页面按钮，防止透过遮罩误触
+        if ((screen === 'board' || screen === 'rankhelp') &&
+            a !== 'board-close' && a !== 'rankhelp-close' && a.indexOf('board-tab') !== 0) continue;
         if (a === 'board-close') { closeBoard(); return; }
+        if (a === 'rankhelp-close') { screen = 'home'; rankHelpPanelRect = null; rankHelpCards = null; rankHelpTip = null; return; }
         if (a === 'board-tab-friend') { boardTab = 'friend'; return; }
         if (a === 'board-tab-national') {
           boardTab = 'national';
@@ -8807,9 +10025,31 @@ function onTap(x, y) {
         return;
       }
     }
-    // 点排行榜面板外遮罩也能关闭
+    // 等级说明：点非当前档卡片给小提示（不关闭弹窗）；当前档不提示
+    if (screen === 'rankhelp' && rankHelpCards) {
+      for (var hc = 0; hc < rankHelpCards.length; hc++) {
+        if (hit(rankHelpCards[hc], x, y)) {
+          var rkNow = logic.rankInfo(record.score, config);
+          if (!rkNow.infinite && rankHelpCards[hc].index === rkNow.tier) return;
+          var tipInfo = rankHelpTipFor(rankHelpCards[hc].index);
+          if (tipInfo) rankHelpTip = {
+            text: tipInfo.text, sub: tipInfo.sub, tag: tipInfo.tag,
+            progress: tipInfo.progress, card: rankHelpCards[hc].index, born: Date.now()
+          };
+          return;
+        }
+      }
+    }
+    // 点排行榜/等级说明面板外遮罩也能关闭
     if (screen === 'board' && boardPanelRect && !hit(boardPanelRect, x, y)) {
       closeBoard();
+      return;
+    }
+    if (screen === 'rankhelp' && rankHelpPanelRect && !hit(rankHelpPanelRect, x, y)) {
+      screen = 'home';
+      rankHelpPanelRect = null;
+      rankHelpCards = null;
+      rankHelpTip = null;
       return;
     }
     return;
@@ -8825,6 +10065,7 @@ function onTap(x, y) {
         else screen = 'stages';
         return;
       }
+      if (act === 'supply') { openSupply(mode); return; }
       if (act === 'skins') { screen = 'stages'; return; }
       if (act === 'home') {
         if (mode === 'endless') { leaveEndlessSummary('home', '回首页', 'back-endless', '返回无尽'); return; }
@@ -8845,6 +10086,16 @@ function onTap(x, y) {
         boardFromEndless = true;
         boardFromHome = false;
         loadEndlessRank();
+        screen = 'board';
+        return;
+      }
+      if (act === 'album-rank') {
+        // 图鉴榜入口只在泡泡图鉴拼图视图：先上报收藏数，再打开专属单榜
+        if (!albumRankOn()) return;
+        boardTab = 'album';
+        boardFromHome = false;
+        boardFromEndless = false;
+        loadAlbumRank();
         screen = 'board';
         return;
       }
@@ -9027,11 +10278,26 @@ function onTap(x, y) {
     // 积分：连爆按阶梯给分（2-3连+1 / 4-6连+2 / 7-9连+3 / 10连+5）；无尽模式只算连爆分，不计入积分与段位
     var gain = logic.comboScore(result.count, config);
     if (gain > 0 && mode !== 'endless') logic.addScore(record, gain, config);
-    // 新手第一次 4 连爆：重震动 + 大特效（表现层强化，不改玩法）
+    // 新手第一次 4 连爆照旧给惊喜；之后「≥13 连 + 距上次 ≥20 秒 + 本局≤2 次 + 间隔≥3 局」才重震
+    var bigDone = false;
     if (result.count >= 4 && !record.feltBigCombo) {
       record.feltBigCombo = true;
       platform.vibrateLong();
       saveRecord();
+      bigDone = true;
+      bigComboRunCount = 1;
+      lastBigComboAt = now;
+      lastBigComboRunId = bigComboRunId;
+    }
+    var firstThisRun = bigComboRunCount === 0;
+    if (!bigDone && result.count >= BIG_COMBO_MIN
+        && bigComboRunCount < BIG_COMBO_PER_RUN
+        && now - lastBigComboAt >= BIG_COMBO_COOLDOWN
+        && (!firstThisRun || (bigComboRunId - lastBigComboRunId) >= BIG_COMBO_RUN_GAP + 1)) {
+      bigComboRunCount++;
+      lastBigComboAt = now;
+      if (firstThisRun) lastBigComboRunId = bigComboRunId; // 仅本局首次触发开启下一轮 3 局间隔
+      platform.vibrateLong();
     }
   }
   firstPopGuide = null;
@@ -9055,6 +10321,7 @@ function prune(list, now) {
 
 function update(now, dt) {
   checkSeason(now);
+  if (logic.syncItemDay(record, Date.now())) saveRecord();
   if (rewardFx && now - rewardFx.born >= rewardFx.duration) {
     rewardFx = null;
     if (pendingModal) {
@@ -9073,6 +10340,8 @@ function update(now, dt) {
     pendingSeasonModal = null;
   }
   if (modal) return;
+  // 泡泡墙版面自检：贴纸耗尽/广告位出现/视口变化时重排，避免图鉴条带被广告与底栏压盖
+  if (mode === 'wall' && screen === 'wall' && park && park.kind === 'wall') syncWallLayout();
   var stepDt = dt;
   if (slowUntil && now < slowUntil) stepDt = dt * ((config.rare && config.rare.slowFactor) || 0.38);
   if (screen === 'play' || screen === 'relax') {
@@ -9168,7 +10437,20 @@ module.exports = {
   getEndlessBest: function () { return record.endlessBest || 0; },
   getStageGain: function () { return stageGain; },
   getSkinTip: function () { return skinTip; },
+  getRankHelpTip: function () { return rankHelpTip; },
+  getRankHelpCards: function () { return rankHelpCards; },
   getFailStreak: function () { return failStreak; },
+  getBigComboFx: function () {
+    return { count: bigComboRunCount, lastAt: lastBigComboAt, runId: bigComboRunId, lastRunId: lastBigComboRunId };
+  },
+  getItems: function () { return logic.itemStatus(record, config, Date.now()); },
+  getDailyChip: function () { return dailyChipLabel(Date.now()); },
+  getRecord: function () { return record; },
+  getSupplyPick: function () { return supplyPick; },
+  getStageBoost: function () { return stageBoost; },
+  getSupplyPanelRect: function () { return supplyPanelRect; },
+  getItemUsePanelRect: function () { return itemUsePanelRect; },
+  openSupply: openSupply,
   getQuote: function () { return quote; },
   getModal: function () { return modal; },
   getButtons: function () { return buttons; },

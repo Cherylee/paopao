@@ -20,8 +20,15 @@ var park = null;         // 泡泡乐园 / 泡泡墙
 var rewardFx = null;     // 通关奖励演出
 var pendingModal = null; // 演出结束后再弹出的关键节点弹窗
 var pendingAutoNext = null; // 演出结束后自动进下一关（普通关）
-var failStreak = 0;         // 同一关连续失败次数，达 3 次后给卡关锦囊
+var failStreak = 0;         // 同一关连续失败次数，达 3 次后给卡关锦囊，达 5 次触发道具兜底
 var failStageLevel = 0;     // 记录连续失败对应的关卡
+var supplyPick = null;      // 今日补给三选一视图：null | 'daily' | 'ad'
+var supplyFrom = 'home';    // 补给页来源：home | play | fail
+var pausedModal = null;     // 打开补给/道具页时暂存的弹窗，关闭后恢复
+var supplyPanelRect = null; // 补给面板区域，用于点遮罩关闭
+var itemUseFrom = 'play';   // 道具使用页来源
+var itemUsePanelRect = null;
+var stageBoost = null;      // 本关生效的降难度道具 id
 var slowUntil = 0;       // 金泡泡慢动作截止时间
 var firstPopGuide = null;// 新手首爆引导 {born}
 var stageGain = 0;       // 本关通关积分（结算翻倍用）
@@ -60,11 +67,15 @@ function rollDailyChip(now) {
   dailyChipCurrent = pool[Math.floor(Math.random() * pool.length)];
 }
 function dailyChipLabel(now) {
-  if (logic.canClaimDaily(record, now)) {
-    return { label: '泡泡圈&今日任务', ready: true };
+  var canSticker = logic.canClaimDaily(record, now);
+  var it = logic.itemStatus(record, config, now);
+  // 红点规则：贴纸 / 今日道具 / 广告道具仍有可领时亮，全部完成后消失
+  var dot = canSticker || it.canClaim || (it.canAd && platform.canShowRewarded(config.ads));
+  if (canSticker) {
+    return { label: '泡泡圈&今日任务', ready: true, dot: dot };
   }
   if (!dailyChipCurrent) rollDailyChip(now);
-  return { label: dailyChipCurrent, ready: false };
+  return { label: dailyChipCurrent, ready: false, dot: dot };
 }
 
 /** 首页副标题：未领固定引导领贴纸；已领后每次回首页随机一条关卡金句，避开上一条 */
@@ -107,7 +118,8 @@ function rollBubbleStyle() {
 }
 
 // 浏览器预览支持 preview.html?reset=1 一键清空本地存档，从零开始体验
-if (typeof location !== 'undefined' && typeof window !== 'undefined' &&
+var IS_PREVIEW = typeof location !== 'undefined' && typeof window !== 'undefined';
+if (IS_PREVIEW &&
     location.search && location.search.indexOf('reset=1') >= 0) {
   try {
     window.localStorage.removeItem(config.storage.record);
@@ -161,6 +173,21 @@ var particles = [];
 var ripples = [];
 var flashes = [];
 var combos = [];
+
+// 大连爆重震动：新手首爆之后改为「偶尔来一下」，四条件同时满足才触发，不写存档
+var BIG_COMBO_MIN = 13;
+var BIG_COMBO_COOLDOWN = 20000;
+var BIG_COMBO_PER_RUN = 2;
+var BIG_COMBO_RUN_GAP = 3; // 触发后至少间隔 3 局才允许再次出现
+var bigComboRunCount = 0;
+var lastBigComboAt = 0;    // 跨局保留，保证「距上次 ≥20 秒」真的跨局生效
+var bigComboRunId = 0;
+var lastBigComboRunId = -999;
+
+function beginComboRun() {
+  bigComboRunId++;
+  bigComboRunCount = 0;
+}
 
 var sys = platform.getSystemInfo();
 
@@ -333,6 +360,137 @@ function syncEndlessBest() {
   return false;
 }
 
+// ============ 图鉴排行榜（泡泡图鉴悬浮球入口） ============
+var albumRows = null;        // 图鉴排行榜缓存行
+var albumStatus = 'idle';    // idle | loading | done | fail
+var rankHelpPanelRect = null; // 等级说明面板区域，用于点遮罩关闭
+var rankHelpCards = null;      // 等级说明 12 张档位卡片区域，点击反馈用
+var rankHelpTip = null;        // 等级说明里点非当前档的小提示 { text, sub, card, born }
+var rankHelpTipLast = -1;      // 同一档上次抽到的提示语下标，避开连续重复
+var RANK_HELP_TIP_MS = 2600;
+var rankHelpTiersCache = null;
+
+/** 12 大档专属升级提示语池：点非当前档随机抽一句，避开上一句 */
+var RANK_TIER_LINES = [
+  ['再攒一点，嫩芽就要破土了', '从这一颗开始，慢慢长大'],
+  ['解锁水灵泡，连爆会变得更顺滑', '水面一亮，手感就来了'],
+  ['点亮会发光的萤火泡，夜里最亮的那颗', '微光成炬，下一档就开始闪耀'],
+  ['召唤指尖起舞的小精灵', '精灵现身，连爆更从容'],
+  ['让星尘落满身上，开始真正闪耀', '攒够星光，解锁璀璨星尘'],
+  ['温柔月光加身，越战越稳', '清辉满身，静水流深'],
+  ['把整条银河收进指尖', '星河滚烫，解锁高手之名'],
+  ['极光加身，绚烂全场', '光影流转，指尖封神'],
+  ['走进传说，成为全服见证的神话', '神话之名，只差这一步'],
+  ['浴火重生，展开凤翼', '百鸟朝凤，独占鳌头'],
+  ['青龙现世，四方震动', '龙腾四海，登顶前最后一关'],
+  ['抵达没有尽头的泡泡之巅', '永恒之光，从此上不封顶']
+];
+
+/** 排行榜总开关：预览与线上都严格跟随 config.leaderboard.enabled（单机审核期间整体关闭） */
+function lbOn() {
+  return !!(config.leaderboard && config.leaderboard.enabled);
+}
+
+/** 图鉴排行榜开关：跟随 album.enabled，不随预览强制开启 */
+function albumRankOn() {
+  var lb = config.leaderboard || {};
+  if (!lbOn()) return false;
+  return !!(lb.album && lb.album.enabled);
+}
+
+/** 拉取图鉴排行榜：先上报我的收藏数，再读取前 N 名；浏览器预览无云环境时用演示数据看效果 */
+function loadAlbumRank() {
+  if (!albumRankOn()) { albumStatus = 'fail'; return; }
+  var cfg = (config.leaderboard && config.leaderboard.album) || {};
+  albumStatus = 'loading';
+  albumRows = null;
+  var myVal = (record.walls && record.walls.length) || 0;
+  platform.cloudRankSubmit(cfg.collection, myVal, record.nickname || '泡泡玩家', function () {
+    platform.cloudRankFetch(cfg.collection, cfg.limit || 30, function (err, rows) {
+      if (!err && rows && rows.length) { albumRows = rows; albumStatus = 'done'; return; }
+      if (IS_PREVIEW) { albumRows = demoAlbumRows(myVal); albumStatus = 'done'; return; }
+      albumStatus = 'fail';
+      if (err) console.warn('[rank] album fetch failed', err);
+    });
+  });
+}
+
+/** 预览演示数据：示例玩家 + 自己的收藏数排序插入，仅浏览器预览可见 */
+function demoAlbumRows(myVal) {
+  var demo = [
+    { nickname: '泡泡圈圈', score: 18 },
+    { nickname: '彩虹小分队', score: 14 },
+    { nickname: 'Momo', score: 11 },
+    { nickname: '阿泡', score: 8 },
+    { nickname: '星河旅行者', score: 6 },
+    { nickname: '豆豆', score: 4 },
+    { nickname: '软糖软糖', score: 2 }
+  ];
+  var rows = demo.slice();
+  rows.push({ nickname: record.nickname || '泡泡玩家', score: myVal, isSelf: true });
+  rows.sort(function (a, b) { return b.score - a.score; });
+  return rows;
+}
+
+/** 收藏数变化后静默上报图鉴榜（生产环境） */
+function syncAlbumRank() {
+  var lb = config.leaderboard || {};
+  if (IS_PREVIEW || !lb.enabled || !lb.album || !lb.album.enabled) return;
+  platform.cloudRankSubmit(lb.album.collection, (record.walls && record.walls.length) || 0,
+    record.nickname || '泡泡玩家', function () {});
+}
+
+/** 等级说明弹窗数据：12 大档名称 + 三个小阶门槛 */
+function rankHelpTiers() {
+  if (rankHelpTiersCache) return rankHelpTiersCache;
+  var ranks = config.ranks || [];
+  var tiers = [];
+  for (var t = 0; t * 3 + 2 < ranks.length && t < 12; t++) {
+    tiers.push({
+      name: ranks[t * 3].name,
+      mins: [ranks[t * 3].min, ranks[t * 3 + 1].min, ranks[t * 3 + 2].min]
+    });
+  }
+  rankHelpTiersCache = tiers;
+  return tiers;
+}
+
+/** 点等级说明里非当前档卡片的 tips：专属提示语随机 + 进度差额 */
+function rankHelpTipFor(index) {
+  var tiers = rankHelpTiers();
+  var tier = tiers[index];
+  if (!tier) return null;
+  var mins = tier.mins || [];
+  var score = record.score || 0;
+  var numerals = ['Ⅰ', 'Ⅱ', 'Ⅲ'];
+  var pool = RANK_TIER_LINES[index] || [];
+  var pick = 0;
+  if (pool.length > 1) {
+    pick = Math.floor(Math.random() * pool.length);
+    if (pick === rankHelpTipLast) pick = (pick + 1) % pool.length;
+  }
+  rankHelpTipLast = pick;
+
+  var sub = '', tag = '', progress = 0;
+  if (score >= (mins[2] || 0)) {
+    tag = '已全部达成';
+    sub = tier.name + ' · 三阶已全部达成';
+    progress = 1;
+  } else if (score >= (mins[0] || 0)) {
+    var nextIdx = score >= (mins[1] || 0) ? 2 : 1;
+    var nextMin = mins[nextIdx] || 0;
+    tag = '再攒 ' + fmtNum(nextMin - score) + ' 分';
+    sub = '已达成 · 再攒 ' + fmtNum(nextMin - score) + ' 分升 ' + numerals[nextIdx];
+    progress = nextMin > mins[0] ? Math.max(0, Math.min(1, (score - mins[0]) / (nextMin - mins[0]))) : 1;
+  } else {
+    var firstMin = mins[0] || 0;
+    tag = '还差 ' + fmtNum(firstMin - score) + ' 分';
+    sub = '还差 ' + fmtNum(firstMin - score) + ' 分解锁 ' + tier.name;
+    progress = firstMin > 0 ? Math.max(0, Math.min(1, score / firstMin)) : 1;
+  }
+  return { text: pool[pick] || tier.name, sub: sub, tag: tag, progress: progress };
+}
+
 /** 关闭泡泡排行榜：从首页打开回首页，从无尽界面打开回无尽 */
 function closeBoard() {
   boardFromHome = false;
@@ -347,7 +505,7 @@ function closeBoard() {
   }
 }
 
-function startStage(cleared) {
+function startStage(cleared, itemId) {
   // 闯关线到 60 关收束：再点闯关直接进无尽刷连爆分
   if (!logic.canStartStage(cleared, config)) {
     startEndless();
@@ -355,12 +513,14 @@ function startStage(cleared) {
   }
   rollBubbleStyle();
   rollDailyChip(Date.now());
-  stageState = logic.createStage(config, cleared, playField(), Math.random, Date.now(), false);
+  stageBoost = itemId || null;
+  stageState = logic.createStage(config, cleared, playField(), Math.random, Date.now(), false, stageBoost);
   endlessGame = null;
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null; park = null; rewardFx = null; pendingModal = null; pendingAutoNext = null;
   wallFromHome = false;
   stageGain = 0; stageDoubled = false;
+  beginComboRun();
   firstPopGuide = record.cleared === 0 && !record.feltBigCombo ? { born: Date.now() } : null;
   lastQuoteAt = Date.now();
   // 换关重置连续失败计数；重试本关保留，达 3 次后在界面给卡关锦囊
@@ -377,6 +537,7 @@ function startRelax() {
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null;
   park = null;
+  beginComboRun();
   screen = 'relax'; mode = 'relax';
 }
 
@@ -435,8 +596,112 @@ function claimToday() {
   };
 }
 
+function supplyToast(text) {
+  skinTip = { text: text, born: Date.now(), duration: 2000 };
+}
+
+function openSupply(from) {
+  supplyFrom = from || 'home';
+  supplyPick = null;
+  pausedModal = modal;
+  modal = null;
+  screen = 'supply';
+}
+
+function closeSupply() {
+  var from = supplyFrom;
+  supplyPick = null;
+  supplyPanelRect = null;
+  modal = pausedModal;
+  pausedModal = null;
+  screen = from === 'home' ? 'home' : (from === 'fail' ? 'play' : from);
+  if (from === 'home') rollHomeTagline(Date.now());
+}
+
+function openItemUse(from) {
+  itemUseFrom = from || 'play';
+  pausedModal = modal;
+  modal = null;
+  screen = 'itemuse';
+}
+
+function closeItemUse() {
+  itemUsePanelRect = null;
+  screen = itemUseFrom;
+  modal = pausedModal;
+  pausedModal = null;
+}
+
+function onSupplyAction(a, id) {
+  var now = Date.now();
+  if (a === 'supply-close') { closeSupply(); return; }
+  if (a === 'supply-home') {
+    pausedModal = null; modal = null; supplyPanelRect = null;
+    if (mode === 'endless') { syncEndlessBest(); persistScore(); }
+    startHome();
+    return;
+  }
+  if (a === 'supply-back') { supplyPick = null; return; }
+  if (a === 'supply-sticker') {
+    var before = logic.rankInfo(record.score, config);
+    var n = logic.claimDaily(record, config, now);
+    if (!n) { supplyToast('今天已经领过了，明天再来'); return; }
+    var after = logic.rankInfo(record.score, config);
+    persistScore();
+    rollDailyChip(now);
+    rollHomeTagline(now);
+    supplyToast('泡泡贴纸 +' + n + ' · 签到积分 +' + logic.dailyScoreBonus(record, config) +
+      (after.index > before.index ? ' · 升段位啦！' : ''));
+    return;
+  }
+  if (a === 'supply-pick-daily') {
+    if (!logic.itemStatus(record, config, now).canClaim) { supplyToast('今日道具已领，明天再来'); return; }
+    supplyPick = 'daily';
+    return;
+  }
+  if (a === 'supply-ad') {
+    if (!logic.itemStatus(record, config, now).canAd) { supplyToast('今天的广告道具已解锁'); return; }
+    if (!platform.canShowRewarded(config.ads)) { supplyToast('广告暂不可用'); return; }
+    platform.showRewardedVideo(config.ads, function (watched, err) {
+      if (!watched) {
+        supplyToast(err ? platform.adFailMessage(err) : '看完广告才能解锁道具');
+        return;
+      }
+      supplyPick = 'ad';
+    });
+    return;
+  }
+  if (a === 'supply-choose') {
+    var ok = supplyPick === 'daily'
+      ? logic.claimDailyItem(record, id, config, now)
+      : logic.claimAdItem(record, id, config, now);
+    if (!ok) { supplyToast('本次机会已用完'); supplyPick = null; return; }
+    saveRecord();
+    supplyPick = null;
+    var meta = (config.items && config.items.meta && config.items.meta[id]) || {};
+    supplyToast('获得「' + (meta.name || '道具') + '」· 卡关时可用来降难度');
+    return;
+  }
+  if (a === 'item-use') {
+    if (!record.items || !(record.items[id] > 0)) return;
+    record.items[id] -= 1;
+    saveRecord();
+    pausedModal = null;
+    modal = null;
+    screen = 'play';
+    startStage(record.cleared, id);
+    var m = (config.items && config.items.meta && config.items.meta[id]) || {};
+    skinTip = { text: '已使用「' + (m.name || '道具') + '」· 本关难度已降低', born: Date.now(), duration: 1800 };
+    return;
+  }
+  if (a === 'itemuse-close') { closeItemUse(); }
+}
+
 function refreshWall(viewAlbum, albumPage) {
+  // 重排期间保留提示条（贴纸提示/擦除提示），不被 startWall 清掉
+  var keepTip = skinTip;
   startWall();
+  skinTip = keepTip;
   if (park && typeof viewAlbum === 'number') park.viewAlbum = viewAlbum;
   if (park && typeof albumPage === 'number') park.albumPage = albumPage;
 }
@@ -444,7 +709,9 @@ function refreshWall(viewAlbum, albumPage) {
 function syncWallLayout() {
   if (!park || park.kind !== 'wall' || park.viewAlbum !== -1) return;
   var needAd = canOfferStickerAd();
-  if (!!park.needAdLayout === !!needAd) return;
+  var want = playField();
+  var sizeChanged = !park.field || Math.abs(park.field.h - want.h) > 0.5 || Math.abs(park.field.w - want.w) > 0.5;
+  if (!!park.needAdLayout === !!needAd && !sizeChanged) return;
   saveWall();
   refreshWall(-1);
 }
@@ -496,6 +763,7 @@ function confirmArchiveWall() {
   var replacing = park.walls && park.walls.length >= 20;
   if (!parkLogic.archiveWall(park)) return;
   saveWall();
+  syncAlbumRank(); // 收藏数变化后静默上报图鉴排行榜
   wallManageMode = false;
   wallShowHidden = false;
   var pageSize = render.albumPageSize(park.field);
@@ -607,6 +875,7 @@ function startEndless() {
   endlessGame = logic.createGame(config, playField(), Math.random, Date.now(), { speed: 1, mainColor: null });
   particles = []; ripples = []; flashes = []; combos = [];
   quote = null; modal = null; skinTip = null; pendingAutoNext = null;
+  beginComboRun();
   screen = 'endless'; mode = 'endless';
 }
 
@@ -835,16 +1104,38 @@ function onStageFailed() {
     if (failStageLevel === stage.level) failStreak++;
     else { failStageLevel = stage.level; failStreak = 1; }
   }
+  var now = Date.now();
   var canRevive = platform.canOfferRevive(config.ads) && stageState && !stageState.revived;
+  var itemSt = logic.itemStatus(record, config, now);
+  var failGoal = Math.max(2, Number(config.items && config.items.failUnlock) || 5);
   var lines = canRevive
     ? ['第 ' + stage.level + ' 关 · ' + stage.name, '重试会清空本关进度，看广告可保留进度']
     : ['第 ' + stage.level + ' 关 · ' + stage.name, '重试会清空本关进度，再来一次'];
   if (failStreak >= 3) lines.push('底部「卡关锦囊」已更新，照着打更稳');
+  // 同关连续失败达阈值：首次直接送应急道具并提醒明天主动领；之后没道具时持续引导去领
+  var todayKey = logic.dayKey(now);
+  var gift = null;
+  if (failStreak >= failGoal && record.emergencyDate !== todayKey) {
+    gift = logic.grantEmergencyItem(record, config, now);
+    record.emergencyDate = todayKey;
+    saveRecord();
+    itemSt = logic.itemStatus(record, config, now);
+  }
+  if (gift) {
+    var gName = (config.items && config.items.meta && config.items.meta[gift]
+      && config.items.meta[gift].name) || '道具';
+    lines.push('已送 1 个「' + gName + '」帮你过这关，明天记得自己来领哦');
+  } else if (failStreak >= failGoal && itemSt.total === 0) {
+    lines.push('连着卡住啦，去「今日补给」领个道具帮一把');
+  }
+  var primary = null;
+  if (itemSt.total > 0) primary = { label: '用道具降难度', action: 'itemuse' };
+  else if (failStreak >= failGoal) primary = { label: '去今日补给领道具', action: 'supply-guide' };
   modal = {
     title: '差一点！', accent: config.theme.fail,
     lines: lines,
     extra: canRevive ? { label: '看广告复活', action: 'revive' } : null,
-    primary: null,
+    primary: primary,
     secondary: { label: '重试本关', action: 'retry' }
   };
 }
@@ -917,6 +1208,14 @@ function onParkEnd() {
 function handleModalAction(action) {
   if (action === 'revive') {
     reviveCurrentStage();
+    return;
+  }
+  if (action === 'itemuse') {
+    openItemUse('fail');
+    return;
+  }
+  if (action === 'supply-guide') {
+    openSupply('fail');
     return;
   }
   if (action === 'double-score') {
@@ -994,7 +1293,8 @@ function buildStageHud(now) {
     score: record.score || 0,
     rankLabel: rk.name,
     dailyLabel: chip.label,
-    dailyReady: chip.ready
+    dailyReady: chip.ready,
+    dailyDot: chip.dot
   };
 }
 
@@ -1028,6 +1328,8 @@ function buildParkHud(now) {
 function buildWallHud() {
   var albumCount = park && park.walls ? park.walls.length : ((record.walls && record.walls.length) || 0);
   var stickers = park ? park.stickers : (record.stickers || 0);
+  // 图鉴榜悬浮球只出现在拼图主视图（viewAlbum === -1），且高度足够时才展示
+  if (park) park.showAlbumFab = albumRankOn() && park.viewAlbum === -1;
   var stats;
   if (park && park.viewAlbum === -1) {
     var cur = parkLogic.currentShape(park);
@@ -1063,7 +1365,10 @@ function buildWallHud() {
     wallHint: wallHint(),
     wallStats: stats,
     viewAlbum: park ? park.viewAlbum : -1,
-    albumCount: albumCount
+    albumCount: albumCount,
+    // 图鉴榜悬浮球：贴右缘、垂直居中在图鉴条带内
+    albumRankOn: albumRankOn(),
+    sample: (park && park.viewAlbum === -1 && park.sample && park.sample.h >= 96) ? park.sample : null
   };
 }
 
@@ -1076,7 +1381,7 @@ function buildEndlessHud() {
     maxCombo: endlessGame ? endlessGame.maxCombo : 0,
     screenH: sys.height, // 无尽榜悬浮球垂直居中用
     // 单机审核期间排行榜关闭：无尽榜悬浮球自动隐藏
-    endlessRankOn: !!(lb.enabled && lb.endless && lb.endless.enabled)
+    endlessRankOn: lbOn() && (!!lb.endless && lb.endless.enabled !== false)
   };
 }
 
@@ -1084,12 +1389,13 @@ function buildEndlessHud() {
 
 function draw(now) {
   var theme = activeTheme();
+  var homeBackdrop = screen === 'home' || (screen === 'supply' && supplyFrom === 'home');
   ctx.save();
   ctx.scale(sys.dpr, sys.dpr);
   render.drawBackground(ctx, sys.width, sys.height, theme, now);
   buttons = [];
 
-  if (screen === 'home') {
+  if (homeBackdrop) {
     var homeInfo = logic.homeStatus(record, config, now);
     homeInfo.tagline = homeTagline(now);
     homeInfo.highlightWall = record.cleared === 0 && !record.visitedWall;
@@ -1109,7 +1415,7 @@ function draw(now) {
   }
 
   // 首页不叠任何游戏内 HUD / 泡泡 / 提示，避免倒计时、关卡标题压在段位卡片上
-  if (screen !== 'home') {
+  if (!homeBackdrop) {
     if (mode === 'park' && park) {
       var parkSkin = park.bubbleSkin || 'classic';
       if (park.kind === 'burst') render.drawBurstPark(ctx, park, theme, now, colorOf, parkSkin);
@@ -1185,18 +1491,19 @@ function draw(now) {
           : (mode === 'wall' ? buildWallHud() : buildEndlessHud())));
     var hud = render.drawHud(ctx, sys.width, theme, hudInfo, sys.safeTop, sys.menuButton);
     // 排行榜覆盖期间屏蔽底层 HUD 按钮，避免遮挡/穿透误触
-    if (screen !== 'board') {
+    if (screen !== 'board' && screen !== 'supply' && screen !== 'itemuse') {
       if (hud.levelButton) buttons.push({ rect: hud.levelButton, action: 'stages' });
       if (hud.skinButton) buttons.push({ rect: hud.skinButton, action: 'stages' });
       if (hud.backButton) buttons.push({ rect: hud.backButton, action: 'wall-done' });
       if (hud.playButton) buttons.push({ rect: hud.playButton, action: 'go-play' });
       if (hud.homeButton) buttons.push({ rect: hud.homeButton, action: 'endless-home' });
       if (hud.rankButton) buttons.push({ rect: hud.rankButton, action: 'endless-rank' });
-      if (hud.dailyButton) buttons.push({ rect: hud.dailyButton, action: 'home' });
+      if (hud.albumRankButton) buttons.push({ rect: hud.albumRankButton, action: 'album-rank' });
+      if (hud.dailyButton) buttons.push({ rect: hud.dailyButton, action: 'supply' });
     }
 
     render.drawQuote(ctx, sys.width, sys.height, theme, quote, now);
-    if (screen !== 'stages' && screen !== 'board' && !modal) {
+    if (screen !== 'stages' && screen !== 'board' && screen !== 'supply' && screen !== 'itemuse' && !modal) {
       var hintText = '';
       var stuck = false;
       if (mode === 'play') {
@@ -1240,13 +1547,66 @@ function draw(now) {
       endlessRows: endlessRows,
       endlessStatus: endlessRankStatus,
       endlessBest: record.endlessBest || 0,
-      onlyEndless: boardTab === 'endless'
+      albumRows: albumRows,
+      albumStatus: albumStatus,
+      albumCount: (record.walls && record.walls.length) || 0,
+      onlyEndless: boardTab === 'endless',
+      onlyAlbum: boardTab === 'album'
     }, sys.safeTop, sys.safeBottom, sys.menuButton);
     boardPanelRect = board.panelRect;
     buttons.push({ rect: board.backButton, action: 'board-close' });
     buttons.push({ rect: board.closeButton, action: 'board-close' });
     if (board.tabs.friend) buttons.push({ rect: board.tabs.friend, action: 'board-tab-friend' });
     if (board.tabs.national) buttons.push({ rect: board.tabs.national, action: 'board-tab-national' });
+  }
+
+  if (screen === 'rankhelp') {
+    if (rankHelpTip && now - rankHelpTip.born > RANK_HELP_TIP_MS) rankHelpTip = null;
+    var helpPanel = render.drawRankHelp(ctx, sys.width, sys.height, theme, {
+      rank: logic.rankInfo(record.score, config),
+      mascotImg: rankMascotImg,
+      mascotImgs: rankMascotImgs,
+      tiers: rankHelpTiers(),
+      infStep: (config.rankInfinite && config.rankInfinite.stepScore) || 39000,
+      tip: rankHelpTip ? rankHelpTip.text : null,
+      tipSub: rankHelpTip ? rankHelpTip.sub : null,
+      tipCard: rankHelpTip ? rankHelpTip.card : -1,
+      tipAge: rankHelpTip ? (now - rankHelpTip.born) : 0,
+      tipDuration: RANK_HELP_TIP_MS,
+      tipTag: rankHelpTip ? rankHelpTip.tag : null,
+      tipProgress: typeof rankHelpTip === 'object' && rankHelpTip ? rankHelpTip.progress : 0
+    }, sys.safeTop, sys.safeBottom, sys.menuButton);
+    rankHelpPanelRect = helpPanel.panelRect;
+    rankHelpCards = helpPanel.cards || null;
+    buttons.push({ rect: helpPanel.backButton, action: 'rankhelp-close' });
+    buttons.push({ rect: helpPanel.closeButton, action: 'rankhelp-close' });
+  }
+
+  if (screen === 'supply') {
+    var itSt = logic.itemStatus(record, config, now);
+    var sp = render.drawSupply(ctx, sys.width, sys.height, theme, {
+      pick: supplyPick,
+      canClaimSticker: logic.canClaimDaily(record, now),
+      reward: logic.dailyReward(config),
+      bonus: logic.dailyScoreBonus(record, config),
+      canClaimItem: itSt.canClaim,
+      canAd: itSt.canAd && platform.canShowRewarded(config.ads),
+      adOn: platform.canShowRewarded(config.ads),
+      showHome: supplyFrom === 'play' || supplyFrom === 'endless',
+      bag: itSt.bag,
+      items: config.items
+    }, sys.safeTop, sys.safeBottom, sys.menuButton);
+    supplyPanelRect = sp.panelRect;
+    sp.buttons.forEach(function (b) { buttons.push(b); });
+  }
+
+  if (screen === 'itemuse') {
+    var useSt = logic.itemStatus(record, config, now);
+    var iu = render.drawItemUse(ctx, sys.width, sys.height, theme, {
+      bag: useSt.bag, items: config.items
+    }, sys.safeTop, sys.safeBottom, sys.menuButton);
+    itemUsePanelRect = iu.panelRect;
+    iu.buttons.forEach(function (b) { buttons.push(b); });
   }
 
   if (mode === 'wall' && !modal && screen === 'wall' && park) {
@@ -1357,7 +1717,9 @@ function draw(now) {
   }
 
   if (rewardFx) render.drawRewardFx(ctx, sys.width, sys.height, theme, rewardFx, now);
-  render.drawSkinTip(ctx, sys.width, sys.height, theme, skinTip, now);
+  // 泡泡墙场景提示条画在拼图板中央，避免压住下方图鉴条带；其他场景维持 72% 高度
+  var tipAnchorY = (mode === 'wall' && park && park.board) ? park.board.y + park.board.h * 0.45 : 0;
+  render.drawSkinTip(ctx, sys.width, sys.height, theme, skinTip, now, tipAnchorY);
 
   // 新手首爆引导：开局 10 秒还没破第一颗，圈住一颗泡泡做示范
   if (!modal && !rewardFx && firstPopGuide && mode === 'play' && screen === 'play'
@@ -1405,7 +1767,8 @@ function onPointerStart(x, y) {
       if (!wasFull && parkLogic.wallFull(park)) {
         skinTip = { text: '格子用完了，还可以改颜色或收藏', born: Date.now(), duration: 2000 };
       } else if (beforeStickers <= 0 && strokeAfter === 'paint' && placedAfter === beforePlaced) {
-        skinTip = { text: '泡泡贴纸用完啦，可擦除重贴或看广告领取', born: Date.now(), duration: 1800 };
+        var tips = ['泡泡贴纸用完啦，可擦除重贴或看广告领取', '泡泡贴纸用完了，去闯关赢泡泡贴纸吧'];
+        skinTip = { text: tips[Math.floor(Math.random() * tips.length)], born: Date.now(), duration: 1800 };
       }
     }
     return;
@@ -1435,6 +1798,20 @@ function onTap(x, y) {
 
   if (rewardFx) return;
 
+  // 今日补给 / 道具使用覆盖页优先，且不受底层弹窗影响
+  if (screen === 'supply' || screen === 'itemuse') {
+    for (var sc = 0; sc < buttons.length; sc++) {
+      if (!hit(buttons[sc].rect, x, y)) continue;
+      var sa = buttons[sc].action;
+      if (sa.indexOf('supply-') !== 0 && sa !== 'item-use' && sa !== 'itemuse-close') continue;
+      onSupplyAction(sa, buttons[sc].id);
+      return;
+    }
+    if (screen === 'supply' && supplyPanelRect && !hit(supplyPanelRect, x, y)) { closeSupply(); return; }
+    if (screen === 'itemuse' && itemUsePanelRect && !hit(itemUsePanelRect, x, y)) { closeItemUse(); return; }
+    return;
+  }
+
   // 模态弹窗优先
   if (modal) {
     for (var m = 0; m < buttons.length; m++) {
@@ -1450,7 +1827,8 @@ function onTap(x, y) {
     for (var h = 0; h < buttons.length; h++) {
       if (!hit(buttons[h].rect, x, y)) continue;
       var homeAct = buttons[h].action;
-      if (homeAct === 'home-claim') { claimToday(); return; }
+      if (homeAct === 'home-supply') { openSupply('home'); return; }
+      if (homeAct === 'home-claim') { openSupply('home'); return; }
       if (homeAct === 'home-wall') {
         wallFromHome = true;
         if (!record.visitedWall) {
@@ -1461,9 +1839,8 @@ function onTap(x, y) {
         return;
       }
       if (homeAct === 'home-rank') {
-        var lb = config.leaderboard || {};
-        if (!lb.enabled) return;
-        platform.postRankScore(lb.dir, lb.key, record.score || 0);
+        if (!lbOn()) return;
+        platform.postRankScore(config.leaderboard.dir, config.leaderboard.key, record.score || 0);
         boardTab = 'friend';
         boardFromHome = true;
         boardFromEndless = false;
@@ -1471,6 +1848,7 @@ function onTap(x, y) {
         screen = 'board';
         return;
       }
+      if (homeAct === 'rank-help') { screen = 'rankhelp'; rankHelpTip = null; return; }
       if (homeAct === 'home-endless') { startEndless(); return; }
       if (homeAct === 'home-play') { startStage(record.cleared); return; }
       return;
@@ -1479,11 +1857,15 @@ function onTap(x, y) {
   }
 
   // 覆盖页
-  if (screen === 'stages' || screen === 'board') {
+  if (screen === 'stages' || screen === 'board' || screen === 'rankhelp') {
     for (var k = 0; k < buttons.length; k++) {
       if (hit(buttons[k].rect, x, y)) {
         var a = buttons[k].action;
+        // 排行榜/等级说明弹窗打开时忽略底层页面按钮，防止透过遮罩误触
+        if ((screen === 'board' || screen === 'rankhelp') &&
+            a !== 'board-close' && a !== 'rankhelp-close' && a.indexOf('board-tab') !== 0) continue;
         if (a === 'board-close') { closeBoard(); return; }
+        if (a === 'rankhelp-close') { screen = 'home'; rankHelpPanelRect = null; rankHelpCards = null; rankHelpTip = null; return; }
         if (a === 'board-tab-friend') { boardTab = 'friend'; return; }
         if (a === 'board-tab-national') {
           boardTab = 'national';
@@ -1509,9 +1891,31 @@ function onTap(x, y) {
         return;
       }
     }
-    // 点排行榜面板外遮罩也能关闭
+    // 等级说明：点非当前档卡片给小提示（不关闭弹窗）；当前档不提示
+    if (screen === 'rankhelp' && rankHelpCards) {
+      for (var hc = 0; hc < rankHelpCards.length; hc++) {
+        if (hit(rankHelpCards[hc], x, y)) {
+          var rkNow = logic.rankInfo(record.score, config);
+          if (!rkNow.infinite && rankHelpCards[hc].index === rkNow.tier) return;
+          var tipInfo = rankHelpTipFor(rankHelpCards[hc].index);
+          if (tipInfo) rankHelpTip = {
+            text: tipInfo.text, sub: tipInfo.sub, tag: tipInfo.tag,
+            progress: tipInfo.progress, card: rankHelpCards[hc].index, born: Date.now()
+          };
+          return;
+        }
+      }
+    }
+    // 点排行榜/等级说明面板外遮罩也能关闭
     if (screen === 'board' && boardPanelRect && !hit(boardPanelRect, x, y)) {
       closeBoard();
+      return;
+    }
+    if (screen === 'rankhelp' && rankHelpPanelRect && !hit(rankHelpPanelRect, x, y)) {
+      screen = 'home';
+      rankHelpPanelRect = null;
+      rankHelpCards = null;
+      rankHelpTip = null;
       return;
     }
     return;
@@ -1527,6 +1931,7 @@ function onTap(x, y) {
         else screen = 'stages';
         return;
       }
+      if (act === 'supply') { openSupply(mode); return; }
       if (act === 'skins') { screen = 'stages'; return; }
       if (act === 'home') {
         if (mode === 'endless') { leaveEndlessSummary('home', '回首页', 'back-endless', '返回无尽'); return; }
@@ -1547,6 +1952,16 @@ function onTap(x, y) {
         boardFromEndless = true;
         boardFromHome = false;
         loadEndlessRank();
+        screen = 'board';
+        return;
+      }
+      if (act === 'album-rank') {
+        // 图鉴榜入口只在泡泡图鉴拼图视图：先上报收藏数，再打开专属单榜
+        if (!albumRankOn()) return;
+        boardTab = 'album';
+        boardFromHome = false;
+        boardFromEndless = false;
+        loadAlbumRank();
         screen = 'board';
         return;
       }
@@ -1729,11 +2144,26 @@ function onTap(x, y) {
     // 积分：连爆按阶梯给分（2-3连+1 / 4-6连+2 / 7-9连+3 / 10连+5）；无尽模式只算连爆分，不计入积分与段位
     var gain = logic.comboScore(result.count, config);
     if (gain > 0 && mode !== 'endless') logic.addScore(record, gain, config);
-    // 新手第一次 4 连爆：重震动 + 大特效（表现层强化，不改玩法）
+    // 新手第一次 4 连爆照旧给惊喜；之后「≥13 连 + 距上次 ≥20 秒 + 本局≤2 次 + 间隔≥3 局」才重震
+    var bigDone = false;
     if (result.count >= 4 && !record.feltBigCombo) {
       record.feltBigCombo = true;
       platform.vibrateLong();
       saveRecord();
+      bigDone = true;
+      bigComboRunCount = 1;
+      lastBigComboAt = now;
+      lastBigComboRunId = bigComboRunId;
+    }
+    var firstThisRun = bigComboRunCount === 0;
+    if (!bigDone && result.count >= BIG_COMBO_MIN
+        && bigComboRunCount < BIG_COMBO_PER_RUN
+        && now - lastBigComboAt >= BIG_COMBO_COOLDOWN
+        && (!firstThisRun || (bigComboRunId - lastBigComboRunId) >= BIG_COMBO_RUN_GAP + 1)) {
+      bigComboRunCount++;
+      lastBigComboAt = now;
+      if (firstThisRun) lastBigComboRunId = bigComboRunId; // 仅本局首次触发开启下一轮 3 局间隔
+      platform.vibrateLong();
     }
   }
   firstPopGuide = null;
@@ -1757,6 +2187,7 @@ function prune(list, now) {
 
 function update(now, dt) {
   checkSeason(now);
+  if (logic.syncItemDay(record, Date.now())) saveRecord();
   if (rewardFx && now - rewardFx.born >= rewardFx.duration) {
     rewardFx = null;
     if (pendingModal) {
@@ -1775,6 +2206,8 @@ function update(now, dt) {
     pendingSeasonModal = null;
   }
   if (modal) return;
+  // 泡泡墙版面自检：贴纸耗尽/广告位出现/视口变化时重排，避免图鉴条带被广告与底栏压盖
+  if (mode === 'wall' && screen === 'wall' && park && park.kind === 'wall') syncWallLayout();
   var stepDt = dt;
   if (slowUntil && now < slowUntil) stepDt = dt * ((config.rare && config.rare.slowFactor) || 0.38);
   if (screen === 'play' || screen === 'relax') {
@@ -1870,7 +2303,20 @@ module.exports = {
   getEndlessBest: function () { return record.endlessBest || 0; },
   getStageGain: function () { return stageGain; },
   getSkinTip: function () { return skinTip; },
+  getRankHelpTip: function () { return rankHelpTip; },
+  getRankHelpCards: function () { return rankHelpCards; },
   getFailStreak: function () { return failStreak; },
+  getBigComboFx: function () {
+    return { count: bigComboRunCount, lastAt: lastBigComboAt, runId: bigComboRunId, lastRunId: lastBigComboRunId };
+  },
+  getItems: function () { return logic.itemStatus(record, config, Date.now()); },
+  getDailyChip: function () { return dailyChipLabel(Date.now()); },
+  getRecord: function () { return record; },
+  getSupplyPick: function () { return supplyPick; },
+  getStageBoost: function () { return stageBoost; },
+  getSupplyPanelRect: function () { return supplyPanelRect; },
+  getItemUsePanelRect: function () { return itemUsePanelRect; },
+  openSupply: openSupply,
   getQuote: function () { return quote; },
   getModal: function () { return modal; },
   getButtons: function () { return buttons; },

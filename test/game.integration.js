@@ -49,6 +49,7 @@ global.requestAnimationFrame = function () {};
 config.leaderboard.enabled = true;
 config.leaderboard.national.enabled = true;
 config.leaderboard.endless.enabled = true;
+config.leaderboard.album.enabled = true;
 
 var game = require(path.join(__dirname, '..', 'game.js'));
 game.step(clock, 16);
@@ -82,16 +83,22 @@ function findBubble(colorId) {
 }
 // 启动：先到首页，领今日贴纸后再闯关
 assert.strictEqual(game.getScreen(), 'home', '启动在首页');
-assert.ok(game.getButtons().some(function (b) { return b.action === 'home-claim'; }), '首页可领今日贴纸');
+assert.ok(game.getButtons().some(function (b) { return b.action === 'home-supply'; }), '首页今日贴纸整卡可点进补给');
 assert.ok(game.getButtons().some(function (b) { return b.action === 'home-play'; }), '首页可开始闯关');
 assert.ok(game.getButtons().some(function (b) { return b.action === 'home-wall'; }), '首页可去拼形状');
 assert.ok(!game.getButtons().some(function (b) { return b.action === 'stages' || b.action === 'home'; }), '首页不叠游戏内 HUD 按钮');
 assert.ok(game.getSharePayload().title.indexOf('你能过几关') >= 0, '未通关时分享文案带钩子');
 assert.strictEqual(canvas.width, 390 * 3, '画布按 dpr 放大');
-tapButton('home-claim');
+tapButton('home-supply');
 clock += 20; game.step(clock, 16);
-assert.strictEqual(game.getRecord().stickers, 3, '领取今日贴纸');
-assert.ok(!game.getButtons().some(function (b) { return b.action === 'home-claim'; }), '领过后当天不能再领');
+assert.strictEqual(game.getScreen(), 'supply', '今日贴纸卡打开今日补给弹窗');
+tapButton('supply-sticker');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getRecord().stickers, 3, '在补给弹窗领取今日贴纸');
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'supply-sticker'; }), '领过后当天不能再领');
+tapButton('supply-close');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'home', '关闭补给回首页');
 tapButton('home-play');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getScreen(), 'play', '从首页进入闯关');
@@ -99,11 +106,17 @@ assert.strictEqual(game.getMode(), 'play', '模式为闯关');
 assert.ok(game.getStageState(), '有关卡状态');
 assert.strictEqual(game.getStageState().stage.rule, 'clearColor', '第1关是色彩入门');
 assert.strictEqual(game.getInfo().level, 1, '等级=第1关');
-assert.ok(game.getButtons().some(function (b) { return b.action === 'home'; }), '领过后闯关页仍有今日入口');
-tapButton('home');
+assert.ok(game.getButtons().some(function (b) { return b.action === 'supply'; }), '领过后闯关页仍有今日补给入口');
+assert.strictEqual(game.getDailyChip().dot, true, '今日任务未全部完成时显示红点');
+tapButton('supply');
 clock += 20; game.step(clock, 16);
-assert.strictEqual(game.getScreen(), 'home', '今日入口回到首页');
-assert.ok(!game.getButtons().some(function (b) { return b.action === 'home-claim'; }), '回到首页后当天仍不能再领');
+assert.strictEqual(game.getScreen(), 'supply', '闯关页打开今日补给');
+var supplyHome = game.getButtons().filter(function (b) { return b.action === 'supply-home'; })[0];
+assert.ok(supplyHome && supplyHome.rect.w >= 160, '返回泡泡圈首页是显眼宽按钮');
+tapButton('supply-home');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getScreen(), 'home', '闯关页补给可直接回首页');
+assert.ok(!game.getButtons().some(function (b) { return b.action === 'supply-sticker'; }), '回到首页后当天仍不能再领');
 tapButton('home-play');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getScreen(), 'play', '从首页再次进入闯关');
@@ -378,6 +391,24 @@ assert.ok(!game.getButtons().some(function (b) { return b.action === 'wall-ad'; 
 tapButton('wall-done');
 clock += 20; game.step(clock, 16);
 
+// 版面自检回归：贴纸耗尽即便漏掉显式同步，每帧自检也会重排，图鉴条带不压广告按钮
+game.getRecord().stickers = 4;
+game.startWall();
+game.step(clock, 16);
+var beforeReflow = game.getPark();
+assert.ok(beforeReflow && beforeReflow.sample, '拼图视图有图鉴条带');
+game.getPark().stickers = 0; // 模拟漏同步：直接置 0 不调 syncWallLayout
+clock += 20; game.step(clock, 16);
+clock += 20; game.step(clock, 16);
+var afterReflow = game.getPark();
+var adBtn = game.getButtons().filter(function (b) { return b.action === 'wall-ad'; })[0];
+assert.ok(adBtn, '贴纸耗尽出现广告按钮');
+assert.ok(afterReflow.sample.y + afterReflow.sample.h <= adBtn.rect.y - 4,
+  '自检重排后图鉴条带在广告按钮上方，不压盖');
+assert.ok(afterReflow.board.y + afterReflow.board.h <= afterReflow.sample.y + 1, '画板在图鉴条带上方');
+tapButton('wall-done');
+clock += 20; game.step(clock, 16);
+
 // 自由拼自定义名称：左下角预览命名入口 → 存档 → 收藏册同步
 game.getRecord().stickers = 2;
 game.startWall();
@@ -585,6 +616,162 @@ assert.ok(game.getButtons().some(function (b) { return b.action === 'wall-manage
 tapButton('wall-album-exit');
 seasonClock += 20; game.step(seasonClock, 16);
 assert.strictEqual(game.getPark().viewAlbum, -1, '收藏册点返回回到泡泡图鉴画板');
+
+// 图鉴排行榜：拼图视图有悬浮球，点击打开专属单榜，关闭回首页
+assert.ok(game.getButtons().some(function (b) { return b.action === 'album-rank'; }), '泡泡图鉴有图鉴榜悬浮球');
+tapButton('album-rank');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getScreen(), 'board', '图鉴榜悬浮球打开排行榜');
+assert.ok(game.getButtons().some(function (b) { return b.action === 'board-close'; }), '图鉴榜可关闭');
+tapButton('board-close');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getScreen(), 'home', '图鉴榜关闭回首页');
+
+// 等级说明弹窗：问号入口打开，关闭回首页
+assert.ok(game.getButtons().some(function (b) { return b.action === 'rank-help'; }), '首页等级卡有问号说明入口');
+tapButton('rank-help');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getScreen(), 'rankhelp', '问号打开等级说明弹窗');
+
+// 点非当前档卡片给小提示，点当前档不提示，弹窗保持打开
+var helpCards = game.getRankHelpCards();
+assert.ok(helpCards && helpCards.length === 12, '等级说明返回 12 张档位卡片');
+var helpTier = game.getRankInfo().tier;
+var otherCard = helpCards.filter(function (c) { return c.index !== helpTier; })[0];
+tap(otherCard.x + otherCard.w / 2, otherCard.y + otherCard.h / 2);
+seasonClock += 20; game.step(seasonClock, 16);
+var helpTip = game.getRankHelpTip();
+assert.ok(helpTip && helpTip.text && helpTip.sub && helpTip.card === otherCard.index, '点非当前档出现专属提示语与进度 tips');
+assert.strictEqual(game.getScreen(), 'rankhelp', '点卡片不关闭弹窗');
+var curCard = helpCards.filter(function (c) { return c.index === helpTier; })[0];
+tap(curCard.x + curCard.w / 2, curCard.y + curCard.h / 2);
+seasonClock += 20; game.step(seasonClock, 16);
+assert.ok(!game.getRankHelpTip() || game.getRankHelpTip().card !== helpTier, '点当前档不提示');
+
+tapButton('rankhelp-close');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getScreen(), 'home', '等级说明关闭回首页');
+
+// 今日补给：每日三选一 + 广告 1 次 + 卡关 5 次首次送应急道具 + 次日引导 + 道具降难度
+game.startHome();
+seasonClock += 20; game.step(seasonClock, 16);
+tapButton('home-supply');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getScreen(), 'supply', '补给页从首页打开');
+tapButton('supply-pick-daily');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getSupplyPick(), 'daily', '每日道具进入三选一');
+var chooseTime = game.getButtons().filter(function (b) { return b.action === 'supply-choose' && b.id === 'time'; })[0];
+tap(chooseTime.rect.x + chooseTime.rect.w / 2, chooseTime.rect.y + chooseTime.rect.h / 2);
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getItems().bag.time, 1, '三选一领到加时泡泡');
+assert.strictEqual(game.getItems().canClaim, false, '每日免费道具只能领一次');
+tapButton('supply-ad');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getSupplyPick(), 'ad', '看完广告进入道具三选一');
+var chooseEase = game.getButtons().filter(function (b) { return b.action === 'supply-choose' && b.id === 'ease'; })[0];
+tap(chooseEase.rect.x + chooseEase.rect.w / 2, chooseEase.rect.y + chooseEase.rect.h / 2);
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getItems().bag.ease, 1, '广告解锁减负泡泡');
+assert.strictEqual(game.getItems().canAd, false, '广告道具每日限一次');
+assert.strictEqual(game.getDailyChip().dot, true, '还有贴纸未领时红点保留');
+tapButton('supply-sticker');
+seasonClock += 20; game.step(seasonClock, 16);
+tapButton('supply-close');
+seasonClock += 20; game.step(seasonClock, 16);
+game.startStage(0);
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getDailyChip().dot, false, '今日任务全部完成后红点消失');
+game.startHome();
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getScreen(), 'home', '关闭补给回首页');
+
+game.getRecord().cleared = 0;
+game.startStage(0);
+seasonClock += 20; game.step(seasonClock, 16);
+var origTime = game.getStageState().stage.params.time;
+for (var fl = 1; fl <= 5; fl++) {
+  var ss = game.getStageState();
+  ss.startedAt = seasonClock - ss.rule.timeLimit - 2000;
+  seasonClock += 20; game.step(seasonClock, 16);
+  assert.ok(game.getModal(), '第 ' + fl + ' 次失败弹出失败弹窗');
+  if (fl < 5) { tapButton('retry'); seasonClock += 20; game.step(seasonClock, 16); }
+}
+assert.strictEqual(game.getFailStreak(), 5, '连续失败 5 次');
+assert.strictEqual(game.getRecord().emergencyGiven, true, '首次卡关送出应急道具');
+assert.ok(game.getModal().lines.join(' ').indexOf('明天') >= 0, '首次送道具提示明天自己来领');
+tapButton('itemuse');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getScreen(), 'itemuse', '失败弹窗可打开道具使用页');
+var useTime = game.getButtons().filter(function (b) { return b.action === 'item-use' && b.id === 'time'; })[0];
+tap(useTime.rect.x + useTime.rect.w / 2, useTime.rect.y + useTime.rect.h / 2);
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getScreen(), 'play', '用道具后重开本关');
+assert.strictEqual(game.getStageBoost(), 'time', '本关生效加时道具');
+assert.ok(game.getStageState().stage.params.time > origTime, '道具实际加长了本关时限');
+assert.ok(game.getItems().bag.time <= 1, '使用后扣减道具库存');
+
+seasonClock += 86400000; game.step(seasonClock, 16);
+assert.strictEqual(game.getItems().total, 0, '隔天背包清空');
+assert.strictEqual(game.getItems().canClaim, true, '隔天免费领取重置');
+for (var fl2 = 1; fl2 <= 5; fl2++) {
+  var ss2 = game.getStageState();
+  ss2.startedAt = seasonClock - ss2.rule.timeLimit - 2000;
+  seasonClock += 20; game.step(seasonClock, 16);
+  if (fl2 < 5) { tapButton('retry'); seasonClock += 20; game.step(seasonClock, 16); }
+}
+assert.ok(game.getModal().lines.join(' ').indexOf('今日补给') >= 0, '第二天再卡 5 次只引导去领道具');
+tapButton('supply-guide');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getScreen(), 'supply', '引导直达今日补给');
+tapButton('supply-close');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.ok(game.getModal(), '关闭补给恢复失败弹窗');
+
+// 大连爆重震动：≥13 连 + 距上次 ≥20 秒 + 本局≤2 次 + 间隔≥3 局，四条件同时满足
+game.getRecord().feltBigCombo = true; // 跳过一次性新手彩蛋，直接验证后续冷却规则
+game.startEndless();
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getBigComboFx().count, 0, '新局重震动计数归零');
+function forceBigPop(need) {
+  var g = game.getGame();
+  var pool = g.bubbles;
+  for (var bi = 0; bi < pool.length; bi++) {
+    var on = bi < (need || 13);
+    pool[bi].state = logic.states.floating;
+    pool[bi].colorId = on ? 'red' : 'blue';
+    pool[bi].x = on ? (100 + bi) : -999;
+    pool[bi].y = on ? 400 : -999;
+    pool[bi].baseX = pool[bi].x; pool[bi].baseY = pool[bi].y;
+  }
+  tap(100, 400);
+  seasonClock += 20; game.step(seasonClock, 16);
+}
+function nextComboRun(gapMs) {
+  game.startEndless();
+  if (gapMs) { seasonClock += gapMs; game.step(seasonClock, 16); }
+}
+forceBigPop(12);
+assert.strictEqual(game.getBigComboFx().count, 0, '12 连不触发重震动');
+forceBigPop(13);
+assert.strictEqual(game.getBigComboFx().count, 1, '≥13 连触发一次重震动');
+forceBigPop(13);
+assert.strictEqual(game.getBigComboFx().count, 1, '20 秒冷却内不重复重震动');
+seasonClock += 21000; game.step(seasonClock, 16);
+forceBigPop(13);
+assert.strictEqual(game.getBigComboFx().count, 2, '过 20 秒后再触发一次');
+seasonClock += 21000; game.step(seasonClock, 16);
+forceBigPop(13);
+assert.strictEqual(game.getBigComboFx().count, 2, '本局封顶 2 次重震动');
+for (var gr = 1; gr <= 3; gr++) {
+  nextComboRun(21000);
+  forceBigPop(13);
+  assert.strictEqual(game.getBigComboFx().count, 0, '间隔第 ' + gr + ' 局不触发重震动');
+}
+nextComboRun(21000);
+forceBigPop(13);
+assert.strictEqual(game.getBigComboFx().count, 1, '间隔满 3 局后允许再次触发');
+assert.strictEqual(game.getRecord().feltBigCombo, true, '重震动冷却不改写新手存档标记');
 
 Date.now = realNow;
 console.log('入口集成测试通过（闯关 → 通关弹窗 → 下一关 → 失败重试 → 关卡页 → 解压关 → 无尽模式 → 存档 → 月度赛季 → 泡泡排行榜开关 → 收藏确认与管理隐藏）');

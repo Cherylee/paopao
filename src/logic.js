@@ -426,7 +426,9 @@ function createRecord() {
     cleared: 0, score: 0, endlessBest: 0, skin: null, relaxPopped: 0, stickers: 0, wall: [], walls: [], paintColor: 'blue',
     dailyDate: '', dailyStreak: 0, feltBigCombo: false, visitedWall: false, lastDoubleOffer: -1,
     seasonMonth: '', clearedMonth: '', monthBadges: 0, updatedAt: 0,
-    stars: {}, rebirth: 0
+    stars: {}, rebirth: 0,
+    itemDate: '', itemClaimDate: '', itemAdDate: '', emergencyDate: '',
+    emergencyGiven: false, items: { time: 0, ease: 0, hint: 0 }
   };
 }
 
@@ -542,6 +544,109 @@ function claimDaily(record, config, now) {
   return n;
 }
 
+/** 道具按自然日清空：隔天背包清零、免费领取与广告次数重置；emergencyGiven 永久记住是否送过应急道具 */
+function syncItemDay(record, now) {
+  if (!record) return false;
+  var today = dayKey(now);
+  if (record.itemDate === today) return false;
+  record.itemDate = today;
+  record.itemClaimDate = '';
+  record.itemAdDate = '';
+  record.emergencyDate = '';
+  record.items = { time: 0, ease: 0, hint: 0 };
+  return true;
+}
+
+function itemIds(config) {
+  var ids = (config && config.items && config.items.ids) || ['time', 'ease', 'hint'];
+  return Array.isArray(ids) && ids.length ? ids : ['time', 'ease', 'hint'];
+}
+
+function itemStatus(record, config, now) {
+  syncItemDay(record, now);
+  var bag = record.items || { time: 0, ease: 0, hint: 0 };
+  var total = 0;
+  itemIds(config).forEach(function (id) { total += Math.max(0, Number(bag[id]) || 0); });
+  return {
+    canClaim: record.itemClaimDate !== dayKey(now),
+    canAd: record.itemAdDate !== dayKey(now),
+    emergencyGiven: !!record.emergencyGiven,
+    emergencyToday: record.emergencyDate === dayKey(now),
+    bag: bag,
+    total: total
+  };
+}
+
+function giveItem(record, id, config) {
+  if (itemIds(config).indexOf(id) < 0) return false;
+  if (!record.items) record.items = { time: 0, ease: 0, hint: 0 };
+  record.items[id] = Math.min(9, Math.max(0, Math.floor(Number(record.items[id]) || 0)) + 1);
+  return true;
+}
+
+/** 每日免费三选一领取 1 个道具 */
+function claimDailyItem(record, id, config, now) {
+  if (!record || itemStatus(record, config, now).canClaim === false) return false;
+  if (!giveItem(record, id, config)) return false;
+  record.itemClaimDate = dayKey(now);
+  return true;
+}
+
+/** 看完广告后三选一领取 1 个道具（每日限 1 次） */
+function claimAdItem(record, id, config, now) {
+  if (!record || itemStatus(record, config, now).canAd === false) return false;
+  if (!giveItem(record, id, config)) return false;
+  record.itemAdDate = dayKey(now);
+  return true;
+}
+
+/** 首次卡关 5 次直接送应急道具；之后只引导主动领取，返回赠送的道具 id 或 null */
+function grantEmergencyItem(record, config, now, id) {
+  if (!record || record.emergencyGiven) return null;
+  var pick = id || itemIds(config)[Math.floor(Math.random() * itemIds(config).length)];
+  if (!giveItem(record, pick, config)) return null;
+  record.emergencyGiven = true;
+  record.emergencyDate = dayKey(now);
+  return pick;
+}
+
+/** 把道具效果写进当局关卡参数：只改 params，不动 25 种规则判定 */
+function applyItemToStage(stage, itemId, config) {
+  if (!stage || !itemId || !stage.params) return stage;
+  var p = JSON.parse(JSON.stringify(stage.params));
+  var ic = (config && config.items) || {};
+  if (itemId === 'time') {
+    var bonus = Math.max(1, Number(ic.timeBonus) || 15);
+    if (typeof p.time === 'number') p.time += bonus;
+    if (typeof p.duration === 'number') p.duration += bonus;
+    if (typeof p.window === 'number') p.window += bonus;
+    if (typeof p.taps === 'number') p.taps += 2;
+  } else if (itemId === 'ease') {
+    var ratio = Math.min(1, Math.max(0.3, Number(ic.easeRatio) || 0.8));
+    if (typeof p.count === 'number') p.count = Math.max(1, Math.ceil(p.count * ratio));
+    if (typeof p.target === 'number') p.target = Math.max(1, Math.ceil(p.target * ratio));
+    if (Array.isArray(p.colors)) {
+      p.colors.forEach(function (c) {
+        if (typeof c.count === 'number') c.count = Math.max(1, Math.ceil(c.count * ratio));
+      });
+    }
+  } else if (itemId === 'hint') {
+    ['minPop', 'minChain', 'minBurst', 'minSize'].forEach(function (k) {
+      if (typeof p[k] === 'number') p[k] = 1;
+    });
+    if (typeof p.times === 'number') p.times = Math.max(1, p.times - 1);
+    if (typeof p.laps === 'number') p.laps = Math.max(1, p.laps - 1);
+    if (typeof p.minR === 'number') p.minR = Math.max(8, p.minR - 6);
+  } else {
+    return stage;
+  }
+  var next = JSON.parse(JSON.stringify(stage));
+  next.params = p;
+  next.boost = itemId;
+  next.brief = describeStage(config, next);
+  return next;
+}
+
 /** 打开首页时展示：今日贴纸、未完成形状、下一关、积分段位 */
 function homeStatus(record, config, now) {
   var r = record || {};
@@ -556,6 +661,7 @@ function homeStatus(record, config, now) {
   var rank = rankInfo(r.score, config);
   var chapter = chapterInfo(r.cleared || 0, config);
   var rebirth = rebirthCount(r.cleared || 0, config);
+  var items = itemStatus(r, config, now);
   var wallLine = wallCount > 0
     ? ('画板已贴 ' + wallCount + ' 张，还没拼完')
     : (albumCount > 0
@@ -568,6 +674,8 @@ function homeStatus(record, config, now) {
     canClaim: canClaim,
     reward: reward,
     streak: streak,
+    items: items,
+    supplyDot: canClaim || items.canClaim || (items.canAd && config.ads && config.ads.enabled),
     stickers: stickers,
     wallCount: wallCount,
     albumCount: albumCount,
@@ -578,8 +686,9 @@ function homeStatus(record, config, now) {
     finished: finished,
     chapter: chapter.chapter,
     rebirth: rebirth,
+    dailyTag: canClaim ? '今日限定 · 免费补给' : '今日补给',
     dailyLine: canClaim
-      ? ('今天可领 ' + reward + ' 张泡泡贴纸 +' + dailyScoreBonus(r, config) + ' 积分')
+      ? ('免费领 ' + reward + ' 张贴纸 + 道具，别错过！')
       : (streak > 1 ? ('今日已领，连续 ' + streak + ' 天') : '今日泡泡贴纸已领'),
     wallLine: wallLine,
     stickerLine: stickerLine,
@@ -621,6 +730,20 @@ function normalizeWallItems(list, max) {
  * 归一成绩记录：兼容旧累计分存档——玩法已改为闯关，旧 total 不再迁移，
  * 但保留玩家已选皮肤（若仍合法）。新存档字段：cleared / skin / relaxPopped。
  */
+function normalizeItemBag(raw) {
+  var out = { time: 0, ease: 0, hint: 0 };
+  if (raw && typeof raw === 'object') {
+    ['time', 'ease', 'hint'].forEach(function (k) {
+      out[k] = Math.max(0, Math.min(9, Math.floor(Number(raw[k]) || 0)));
+    });
+  }
+  return out;
+}
+
+function validDayKey(s) {
+  return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+}
+
 function normalizeRecord(raw) {
   var r = raw || {};
   var cleared = Math.max(0, Number(r.cleared) || 0);
@@ -684,6 +807,12 @@ function normalizeRecord(raw) {
     monthBadges: Math.max(0, Math.floor(Number(r.monthBadges) || 0)),
     stars: stars,
     rebirth: Math.max(0, Math.floor(Number(r.rebirth) || 0)),
+    itemDate: validDayKey(r.itemDate),
+    itemClaimDate: validDayKey(r.itemClaimDate),
+    itemAdDate: validDayKey(r.itemAdDate),
+    emergencyDate: validDayKey(r.emergencyDate),
+    emergencyGiven: !!r.emergencyGiven,
+    items: normalizeItemBag(r.items),
     updatedAt: Math.max(0, Number(r.updatedAt) || 0)
   };
 }
@@ -1671,14 +1800,14 @@ function relaxRule(config, now) {
 }
 
 /** 创建一关：闯关 stage 或解压关(isRelax=true) */
-function createStage(config, cleared, field, rng, now, isRelax) {
+function createStage(config, cleared, field, rng, now, isRelax, itemId) {
   var stage, rule, game;
   if (isRelax) {
     stage = { rule: 'relax', name: '解压关', theme: 0, params: {}, level: 0, loop: 0, isRelax: true };
     rule = relaxRule(config, now);
     game = createGame(config, field, rng, now, { speed: config.relax.bubbleBoost, mainColor: null });
   } else {
-    stage = stageDef(config, cleared);
+    stage = applyItemToStage(stageDef(config, cleared), itemId, config);
     rule = buildRule(stage, config, now);
     game = createGame(config, field, rng, now, { speed: rule.speed || 1, mainColor: rule.mainColor });
     if (rule.noRespawn) game.noRespawn = true;
@@ -1802,6 +1931,7 @@ module.exports = {
   monthKey: monthKey,
   prevMonthKey: prevMonthKey,
   seasonCheck: seasonCheck,
+  dailyReward: dailyReward,
   dailyScoreBonus: dailyScoreBonus,
   shouldOfferDouble: shouldOfferDouble,
   stickerCap: stickerCap,
@@ -1813,6 +1943,13 @@ module.exports = {
   dayKey: dayKey,
   canClaimDaily: canClaimDaily,
   claimDaily: claimDaily,
+  syncItemDay: syncItemDay,
+  itemStatus: itemStatus,
+  giveItem: giveItem,
+  claimDailyItem: claimDailyItem,
+  claimAdItem: claimAdItem,
+  grantEmergencyItem: grantEmergencyItem,
+  applyItemToStage: applyItemToStage,
   homeStatus: homeStatus,
   levelInfo: levelInfo,
   stageDef: stageDef,

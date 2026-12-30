@@ -308,7 +308,7 @@ function wallLayout(field, cols, rows, withSample) {
   cols = cols || 10;
   rows = rows || 12;
   // 图鉴改为画板下方的横向条带，画板得以横向铺满整块区域、格子明显变大
-  var guideH = withSample === false ? 0 : Math.min(150, Math.max(104, Math.round(field.h * 0.25)));
+  var guideH = withSample === false ? 0 : Math.min(160, Math.max(112, Math.round(field.h * 0.27)));
   var gapV = guideH ? 8 : 0;
   // 画板右侧留一条竖排调色板：选完颜色紧接着点格子，不用再跑到屏幕底部
   var strip = guideH ? 26 : 0;

@@ -92,6 +92,16 @@ sizes.forEach(function (sz) {
   if (wallHud.playButton) throw new Error('贴纸墙不应出现闯关入口 ' + w);
   assert.ok(!wallHud.levelButton, '贴纸墙不显示关卡按钮 ' + w);
   assert.ok(wallHud.skinButton && wallHud.skinButton.x <= w * 0.06 + 1, '贴纸墙皮肤入口贴左 ' + w);
+  // 图鉴榜悬浮球：拼图视图有、贴右缘；开关关闭或非拼图视图（无 sample）不显示
+  var wallFabHud = render.drawHud(ctx, w, theme, {
+    mode: 'wall', stickers: 2, skinName: '晨曦海蓝', albumRankOn: true,
+    sample: { x: 10, y: 300, w: w - 20, h: 120 }
+  }, 47, menu);
+  assert.ok(wallFabHud.albumRankButton, '图鉴界面有图鉴榜悬浮球 ' + w);
+  assert.ok(wallFabHud.albumRankButton.x + wallFabHud.albumRankButton.w <= w - 4, '图鉴榜悬浮球贴右缘 ' + w);
+  assert.ok(wallFabHud.albumRankButton.w >= 38 && wallFabHud.albumRankButton.h >= 70, '图鉴榜悬浮球为竖排胶囊 ' + w);
+  var wallNoFab = render.drawHud(ctx, w, theme, { mode: 'wall', stickers: 2, skinName: '晨曦海蓝' }, 47, menu);
+  assert.ok(!wallNoFab.albumRankButton, '图鉴榜关闭或非拼图视图时悬浮球隐藏 ' + w);
   render.drawBlowPark(ctx, { bubbles: [{ x: 80, y: 200, r: 22, colorId: 'blue' }], holding: true, holdX: 100, holdY: 300, growR: 28 }, theme, 1000, function (id) { return config.colors[0]; });
   render.drawBurstPark(ctx, { cx: 160, cy: 320, minR: 28, maxR: 92, r: 70, holding: true, shake: 0.8, colorIndex: 0, popping: null }, theme, 1000, function () { return config.colors[4]; });
   render.drawPopPark(ctx, { bubbles: [{ x: 80, y: 240, r: 22, colorId: 'green' }] }, theme, 1000, function () { return config.colors[3]; });
@@ -104,6 +114,9 @@ sizes.forEach(function (sz) {
   assert.strictEqual(guide.shapes.length, 12, '形状图鉴展示 11 种形状 + 自由拼');
   assert.strictEqual(guide.shapes.filter(function (card) { return card.unlocked; }).length, 12, '泡泡墙样例与自由拼全部直接开放');
   assert.ok(guide.shapes.every(function (card) { return card.rect.y + card.rect.h <= wl.sample.y + wl.sample.h + 1; }), '形状卡片不超出图鉴条带');
+  var guideFab = render.drawWall(ctx, Object.assign({}, wallBase, { placed: [], stickers: parkLogic.SHAPES[0].need, selectedShape: 0, viewAlbum: -1, showAlbumFab: true }), theme, 1000, colorStub);
+  assert.ok(guideFab.shapes.every(function (card) { return card.rect.x + card.rect.w <= wl.sample.x + wl.sample.w - 46; }),
+    '开启图鉴榜悬浮球时卡片让出右缘轨道（悬浮球 38 宽 + 间距）');
   assert.ok(wl.board.w >= wl.sample.h, '拼图画板横向铺满，图鉴为下方横条 ' + w);
   var arcCount = 0;
   var liveCtx = new Proxy({
@@ -220,28 +233,93 @@ sizes.forEach(function (sz) {
   assert.ok(lbEndless.backButton && !lbEndless.tabs.friend && !lbEndless.tabs.national && !lbEndless.tabs.endless, '无尽榜是无尽界面专属单榜，不带页签');
   ok('排行榜面板 ' + w + 'x' + h);
 
+  // 图鉴排行榜：专属单榜，行展示「谁 · 收藏 N 张图鉴」
+  var lbAlbum = render.drawLeaderboard(ctx, w, h, theme, {
+    onlyAlbum: true, albumStatus: 'done', albumCount: 12,
+    albumRows: [{ nickname: '泡泡圈圈', score: 18 }, { nickname: '我', score: 12, isSelf: true }]
+  }, 20, 0, null);
+  assert.ok(lbAlbum.backButton && !lbAlbum.tabs.friend && !lbAlbum.tabs.national, '图鉴榜是专属单榜，不带页签');
+  var lbAlbumEmpty = render.drawLeaderboard(ctx, w, h, theme, {
+    onlyAlbum: true, albumStatus: 'fail', albumCount: 3, albumRows: []
+  }, 20, 0, null);
+  assert.ok(lbAlbumEmpty.backButton, '图鉴榜空态也有关闭按钮');
+  ok('图鉴排行榜面板 ' + w + 'x' + h);
+
+  // 等级说明弹窗：12 大档卡片 + 关闭 + 遮罩
+  var helpTiers = [];
+  for (var ht = 0; ht < 12; ht++) helpTiers.push({ name: '档' + (ht + 1), mins: [ht * 100, ht * 100 + 80, ht * 100 + 160] });
+  var helpPanel = render.drawRankHelp(ctx, w, h, theme, {
+    rank: { tier: 1, infinite: false },
+    mascotImgs: [], mascotImg: null,
+    tiers: helpTiers, infStep: 39000
+  }, 20, 0, null);
+  assert.ok(helpPanel.backButton && helpPanel.closeButton && helpPanel.panelRect, '等级说明弹窗有关闭与遮罩区域');
+  // tips 浮层始终位于弹框下方且不越出屏幕
+  var helpTipPanel = render.drawRankHelp(ctx, w, h, theme, {
+    rank: { tier: 1, infinite: false, score: 500 },
+    score: 500, mascotImgs: [], mascotImg: null,
+    tiers: helpTiers, infStep: 39000,
+    tip: '点亮会发光的萤火泡', tipSub: '还差 1740 分解锁 萤火泡', tipAge: 400
+  }, 20, 0, null);
+  assert.ok(helpTipPanel.tipRect, '等级说明有 tips 浮层区域');
+  assert.ok(Math.abs((helpTipPanel.tipRect.x + helpTipPanel.tipRect.w / 2) - w / 2) < 1, 'tips 浮层水平居中');
+  assert.ok(Math.abs((helpTipPanel.tipRect.y + helpTipPanel.tipRect.h / 2) - h / 2) < 1, 'tips 浮层位于屏幕正中');
+  assert.ok(helpTipPanel.tipRect.y + helpTipPanel.tipRect.h <= h, 'tips 浮层不越出屏幕');
+  ok('等级说明弹窗 ' + w + 'x' + h);
+
+  // 今日补给弹窗：领贴纸 / 三选一道具 / 广告入口 / 道具使用
+  var sup = render.drawSupply(ctx, w, h, theme, {
+    pick: null, canClaimSticker: true, reward: 3, bonus: 3,
+    canClaimItem: true, canAd: true, adOn: true,
+    bag: { time: 1, ease: 0, hint: 0 }, items: config.items
+  }, 20, 0, null);
+  assert.ok(sup.buttons.some(function (b) { return b.action === 'supply-sticker'; }), '补给有领贴纸 ' + w);
+  assert.ok(sup.buttons.some(function (b) { return b.action === 'supply-pick-daily'; }), '补给有领每日道具 ' + w);
+  assert.ok(sup.buttons.some(function (b) { return b.action === 'supply-ad'; }), '补给有广告入口 ' + w);
+  var supPick = render.drawSupply(ctx, w, h, theme, {
+    pick: 'daily', canClaimItem: true, adOn: true,
+    bag: { time: 0, ease: 0, hint: 0 }, items: config.items
+  }, 20, 0, null);
+  assert.strictEqual(supPick.buttons.filter(function (b) { return b.action === 'supply-choose'; }).length, 3,
+    '每日道具三选一显示 3 张卡片 ' + w);
+  var iu = render.drawItemUse(ctx, w, h, theme, {
+    bag: { time: 1, ease: 0, hint: 0 }, items: config.items
+  }, 20, 0, null);
+  assert.strictEqual(iu.buttons.filter(function (b) { return b.action === 'item-use'; }).length, 1,
+    '道具使用只列出有库存的道具 ' + w);
+  ok('今日补给与道具使用弹窗 ' + w + 'x' + h);
+
   var homeOpen = render.drawHome(ctx, w, h, theme, {
     canClaim: true, reward: 3, dailyLine: '今天可领 3 张贴纸',
     wallLine: '墙上还有 8 张，形状还没拼完', stickerLine: '手头还有 2 张贴纸',
     stageLine: '下一关 · 第 4 关', stageName: '避雷指南', playLabel: '继续第 4 关'
   }, 20, 0, menu);
-  var homeClaim = homeOpen.buttons.filter(function (b) { return b.action === 'home-claim'; })[0];
+  var homeSupply = homeOpen.buttons.filter(function (b) { return b.action === 'home-supply'; })[0];
   var homePlay = homeOpen.buttons.filter(function (b) { return b.action === 'home-play'; })[0];
   var homeWall = homeOpen.buttons.filter(function (b) { return b.action === 'home-wall'; })[0];
-  if (!homeClaim || !homePlay || !homeWall) throw new Error('首页按钮缺失 ' + w);
-  if (homeClaim.rect.y + homeClaim.rect.h > h || homePlay.rect.y + homePlay.rect.h > h) {
+  if (!homeSupply || !homePlay || !homeWall) throw new Error('首页按钮缺失 ' + w);
+  if (homeSupply.rect.y + homeSupply.rect.h > h || homePlay.rect.y + homePlay.rect.h > h) {
     throw new Error('首页按钮超出屏幕 ' + w);
   }
   if (homeWall.rect.y < homePlay.rect.y + homePlay.rect.h) throw new Error('首页卡片和开始按钮重叠 ' + w);
   var playCenterRatio = (homePlay.rect.y + homePlay.rect.h / 2) / h;
   if (playCenterRatio < 0.4 || playCenterRatio > 0.6) throw new Error('继续闯关按钮未居中 ' + w);
+  // 等级卡问号入口：有等级数据时出现；排行榜关闭时不出现排行榜按钮
+  var homeRankCard = render.drawHome(ctx, w, h, theme, {
+    canClaim: false, reward: 3, dailyLine: '今日已领', wallLine: '', stickerLine: '',
+    stageLine: '下一关', stageName: '色彩入门', playLabel: '开始闯关', leaderboardOn: false,
+    rank: { name: '萌芽泡 Ⅱ', tier: 0, step: 1, stepLabel: 'Ⅱ', score: 320, progress: 0.4, next: '萌芽泡 Ⅲ', toNext: 80, line: '', index: 1 },
+    mascotImgs: [], homeEnterAt: 0
+  }, 20, 0, menu, 1000);
+  assert.ok(homeRankCard.buttons.some(function (b) { return b.action === 'rank-help'; }), '首页等级卡有问号说明入口 ' + w);
+  assert.ok(!homeRankCard.buttons.some(function (b) { return b.action === 'home-rank'; }), '排行榜关闭时等级卡不出排行榜按钮 ' + w);
   var homeDone = render.drawHome(ctx, w, h, theme, {
     canClaim: false, reward: 3, dailyLine: '今日已领，连续 2 天',
     wallLine: '还没有形状，领了贴纸就能开始拼', stickerLine: '闯关点开礼物泡泡，还能再收集',
     stageLine: '从第 1 关开始', stageName: '色彩入门', playLabel: '开始闯关'
   }, 47, 0, menu);
-  if (homeDone.buttons.some(function (b) { return b.action === 'home-claim'; })) {
-    throw new Error('已领取后仍显示领取按钮 ' + w);
+  if (!homeDone.buttons.some(function (b) { return b.action === 'home-supply'; })) {
+    throw new Error('已领取后今日补给整卡入口仍应可点 ' + w);
   }
   if (homeDone.buttons.some(function (b) { return b.action === 'home-endless'; })) {
     throw new Error('未解锁无尽时首页不应出现无尽入口 ' + w);

@@ -102,8 +102,8 @@ module.exports = {
 
   // 连锁得分：数量越多，单个泡泡的分值越高（解压/无尽展示用，闯关等级不再看分）
   score: {
-    perBubble: 10,
-    chainBonus: 0.3
+    perBubble: 5,   // 无尽连爆分：纯线性，每颗 5 分（屏上最多 28 颗，单次全屏连爆 140 分）
+    chainBonus: 0   // 取消连锁平方加成，避免点几下就上万
   },
 
   /**
@@ -354,6 +354,19 @@ module.exports = {
   /** 每天打开可领一次贴纸，用来拼形状、第二天再回来 */
   daily: { stickerReward: 3 },
 
+  /** 今日补给与降难度道具：每日免费三选一 1 个、看广告 1 个，隔天清空；同关连续失败 5 次触发兜底 */
+  items: {
+    failUnlock: 5,
+    ids: ['time', 'ease', 'hint'],
+    timeBonus: 15,
+    easeRatio: 0.8,
+    meta: {
+      time: { name: '加时泡泡', desc: '本关 +15 秒' },
+      ease: { name: '减负泡泡', desc: '目标少 20%' },
+      hint: { name: '点睛泡泡', desc: '连爆门槛最低' }
+    }
+  },
+
   /** 通关第 12 关解锁无尽模式（无限戳、用皮肤、随便玩） */
   endless: { unlockAt: 12 },
 
@@ -406,7 +419,9 @@ module.exports = {
     // 单机审核期间整体关闭：首页「泡泡排行榜」入口与无尽榜悬浮球自动隐藏（备案/资质就绪后改回 true 即恢复）
     key: 'score', dir: 'openDataContext', enabled: false,
     national: { enabled: false, collection: 'global_rank', limit: 30 },
-    endless: { enabled: false, collection: 'endless_rank', limit: 30 }
+    endless: { enabled: false, collection: 'endless_rank', limit: 30 },
+    // 图鉴排行榜：按收藏图鉴数量排名，入口是泡泡图鉴界面的侧边悬浮球
+    album: { enabled: false, collection: 'album_rank', limit: 30 }
   },
 
   /**

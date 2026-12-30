@@ -66,13 +66,22 @@ audio.playPop();
 audio.playCombo(4);
 assert.strictEqual(audio.getStats().pop, 1, '戳破计数');
 assert.strictEqual(audio.getStats().combo, 1, '连击计数');
-assert.ok(created.osc.length >= 3, 'pop(1 振荡器) + combo(2 振荡器) 共 3 个');
-assert.ok(created.filter.length >= 2, 'pop 与 combo 各经一个低通滤波');
+assert.ok(created.osc.length >= 6, 'pop(3 层) + combo(4 连 3 层) 共 6 个振荡器');
+assert.ok(created.filter.length >= 5, 'pop 与 combo 各经低通滤波');
 assert.strictEqual(created.osc[0].type, 'sine', '啵声用正弦波，不刺耳');
 assert.strictEqual(created.filter[0].type, 'lowpass', '啵声过低通滤波');
 assert.ok(created.osc[0].started && created.osc[0].stopped, '振荡器已启动并停止');
 // 连击音音高随 count 取五声音阶第 4 个 G5=783.99
-assert.ok(Math.abs(created.osc[1].frequency.value - 783.99) < 1, '连击音按五声音阶取音');
+assert.ok(Math.abs(created.osc[3].frequency.value - 783.99) < 1, '连击音按五声音阶取音');
+
+// —— 用例 1b：连爆层数随连击数递进 ——
+function comboOscCount(n) {
+  var before = created.osc.length;
+  audio.playCombo(n);
+  return created.osc.length - before;
+}
+var c2 = comboOscCount(2), c4 = comboOscCount(4), c10 = comboOscCount(10), c16 = comboOscCount(16);
+assert.ok(c2 === 2 && c4 === 3 && c10 === 5 && c16 === 6, '连爆 2/4/10/16 连的音色层次递增');
 
 // —— 用例 2：关闭音效后不合成，但计数仍记（便于统计/调试） ——
 var savedEnabled = config.audio.enabled;
