@@ -463,12 +463,12 @@ if (eb) { eb.x = 160; eb.y = 400; eb.baseX = 160; tap(160, 400); }
 clock += 20; game.step(clock, 16);
 assert.ok(game.getRecord().relaxPopped >= rp0, '解压戳破数累加');
 assert.strictEqual(game.getRecord().score || 0, score0, '无尽模式不计入积分与段位');
-// 无尽界面：入口胶囊全部收起，「无尽榜」为贴右缘垂直居中的悬浮球
+// 无尽界面：入口胶囊全部收起，「无尽榜」并入统计三栏末尾
 var endlessBtns = game.getButtons();
 assert.ok(!endlessBtns.some(function (b) { return b.action === 'stages' || b.action === 'go-play'; }), '无尽界面不显示关卡/闯关入口');
 var floatRank = endlessBtns.filter(function (b) { return b.action === 'endless-rank'; })[0];
-assert.ok(floatRank, '无尽界面有无尽榜悬浮球');
-assert.ok(floatRank.rect.x + floatRank.rect.w >= 370, '无尽榜悬浮球贴屏幕右缘');
+assert.ok(floatRank, '无尽界面有无尽榜按钮');
+assert.ok(floatRank.rect.x > 230 && floatRank.rect.x + floatRank.rect.w <= 378, '无尽榜按钮在统计三栏末尾且不越界');
 var endlessHomeBtn = endlessBtns.filter(function (b) { return b.action === 'endless-home'; })[0];
 assert.ok(endlessHomeBtn, '无尽界面有返回按钮');
 tapButton('endless-rank');
@@ -621,15 +621,19 @@ tapButton('wall-album-exit');
 seasonClock += 20; game.step(seasonClock, 16);
 assert.strictEqual(game.getPark().viewAlbum, -1, '收藏册点返回回到泡泡图鉴画板');
 
-// 图鉴排行榜：拼图视图有悬浮球，点击打开专属单榜，关闭回首页
-assert.ok(game.getButtons().some(function (b) { return b.action === 'album-rank'; }), '泡泡图鉴有图鉴榜悬浮球');
+// 图鉴排行榜：拼图视图有按钮，点击打开专属单榜，关闭回泡泡图鉴
+assert.ok(game.getButtons().some(function (b) { return b.action === 'album-rank'; }), '泡泡图鉴有图鉴榜按钮');
 tapButton('album-rank');
 seasonClock += 20; game.step(seasonClock, 16);
-assert.strictEqual(game.getScreen(), 'board', '图鉴榜悬浮球打开排行榜');
+assert.strictEqual(game.getScreen(), 'board', '图鉴榜按钮打开排行榜');
 assert.ok(game.getButtons().some(function (b) { return b.action === 'board-close'; }), '图鉴榜可关闭');
 tapButton('board-close');
 seasonClock += 20; game.step(seasonClock, 16);
-assert.strictEqual(game.getScreen(), 'home', '图鉴榜关闭回首页');
+assert.strictEqual(game.getScreen(), 'wall', '图鉴榜关闭回到泡泡图鉴');
+assert.strictEqual(game.getPark().viewAlbum, -1, '回到图鉴拼图画板');
+
+game.startHome();
+seasonClock += 20; game.step(seasonClock, 16);
 
 // 等级说明弹窗：问号入口打开，关闭回首页
 assert.ok(game.getButtons().some(function (b) { return b.action === 'rank-help'; }), '首页等级卡有问号说明入口');

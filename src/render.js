@@ -816,75 +816,24 @@ function drawStageHudCard(ctx, width, theme, info, safeTop, menuButton) {
  * 解压关显示解压倒计时；无尽模式显示连爆分与戳破数。
  * info = { mode, level, stageName, target, progress, ratio, timeLeft, score, popped, maxCombo, skinName }
  */
-/** 奶泡浮雕竖排悬浮球：白渐变底＋内高光/内阴影＋主题色描边＋图标＋竖排字（无尽榜 / 图鉴榜共用） */
-function drawMilkFab(ctx, theme, rect, topText, bottomText, iconKind) {
-  var fx = rect.x, fy = rect.y, fw = rect.w, fh = rect.h;
-  var accent = theme.primary || theme.primaryDark || '#5AA9E6';
-  var deep = theme.primaryDark || accent;
+/** 信息条末尾的显眼排行榜按钮：主题色渐变胶囊＋白字单行（无尽榜 / 图鉴榜共用） */
+function drawRankBarButton(ctx, theme, rect, label) {
+  var x = rect.x, y = rect.y, w = rect.w, h = rect.h;
+  var grad = ctx.createLinearGradient(x, y, x, y + h);
+  grad.addColorStop(0, theme.homeButtonTop || theme.primary);
+  grad.addColorStop(1, theme.homeButtonBottom || theme.primaryDark);
   ctx.save();
-  ctx.shadowColor = 'rgba(90,130,180,0.25)';
-  ctx.shadowBlur = 10;
-  ctx.shadowOffsetY = 4;
-  var bodyGrad = ctx.createLinearGradient(fx, fy, fx, fy + fh);
-  bodyGrad.addColorStop(0, '#FFFFFF');
-  bodyGrad.addColorStop(1, '#EFF7FE');
-  ctx.fillStyle = bodyGrad;
-  roundRect(ctx, fx, fy, fw, fh, fw / 2);
+  ctx.shadowColor = hexAlpha(theme.primaryDark || theme.primary, 0.30);
+  ctx.shadowBlur = 6;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = grad;
+  roundRect(ctx, x, y, w, h, h / 2);
   ctx.fill();
   ctx.restore();
-  // 主题色描边
-  ctx.strokeStyle = hexAlpha(accent, 0.55);
-  ctx.lineWidth = 1.5;
-  roundRect(ctx, fx + 0.75, fy + 0.75, fw - 1.5, fh - 1.5, fw / 2 - 0.75);
-  ctx.stroke();
-  // 内高光：顶部白色细线＋底部淡蓝内阴影，裁剪进胶囊
-  ctx.save();
-  roundRect(ctx, fx, fy, fw, fh, fw / 2);
-  ctx.clip();
-  ctx.fillStyle = 'rgba(255,255,255,0.95)';
-  roundRect(ctx, fx + 5, fy + 2, fw - 10, 2.5, 1.25);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(160,195,230,0.4)';
-  roundRect(ctx, fx + 5, fy + fh - 6.5, fw - 10, 3.5, 1.75);
-  ctx.fill();
-  ctx.restore();
-  var icX = fx + fw / 2;
-  var px = icX - 11, py = fy + 11, s = 0.92;
-  if (iconKind === 'podium') {
-    // 领奖台图标：三根渐高的柱子＋三颗金星
-    ctx.fillStyle = hexAlpha(accent, 0.5);
-    roundRect(ctx, px + 3 * s, py + 13 * s, 5 * s, 7 * s, 1.1 * s);
-    ctx.fill();
-    ctx.fillStyle = deep;
-    roundRect(ctx, px + 9.5 * s, py + 8 * s, 5 * s, 12 * s, 1.1 * s);
-    ctx.fill();
-    ctx.fillStyle = hexAlpha(accent, 0.5);
-    roundRect(ctx, px + 16 * s, py + 11 * s, 5 * s, 9 * s, 1.1 * s);
-    ctx.fill();
-    ctx.fillStyle = '#FFD86B';
-    ctx.beginPath(); ctx.arc(px + 5.5 * s, py + 10.5 * s, 1.6 * s, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(px + 12 * s, py + 5 * s, 1.8 * s, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(px + 18.5 * s, py + 8.5 * s, 1.5 * s, 0, Math.PI * 2); ctx.fill();
-  } else {
-    // 图鉴图标：两叠卡片＋小圆点缩略
-    ctx.fillStyle = hexAlpha(accent, 0.45);
-    roundRect(ctx, px + 4.5 * s, py + 2 * s, 14.5 * s, 17 * s, 2 * s);
-    ctx.fill();
-    ctx.fillStyle = deep;
-    roundRect(ctx, px, py + 5.5 * s, 14.5 * s, 17 * s, 2 * s);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.beginPath(); ctx.arc(px + 4.5 * s, py + 11 * s, 2.1 * s, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(px + 10 * s, py + 17.5 * s, 1.6 * s, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(px + 4.8 * s, py + 18 * s, 1.3 * s, 0, Math.PI * 2); ctx.fill();
-  }
-  // 竖排字
   ctx.textAlign = 'center';
-  ctx.fillStyle = deep;
+  ctx.fillStyle = '#FFFFFF';
   ctx.font = '700 11.5px sans-serif';
-  ctx.fillText(topText, icX, fy + 47);
-  ctx.fillText(bottomText, icX, fy + 61);
-  ctx.restore();
+  ctx.fillText(label, x + w / 2, y + h / 2 + 0.5);
 }
 
 function drawHud(ctx, width, theme, info, safeTop, menuButton) {
@@ -964,24 +913,8 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     }
   }
 
-  // 无尽模式：关卡/闯关入口收起；「无尽榜」做成客服悬浮球式侧边浮钮（排行榜关闭时自动隐藏）
   var backButton = null;
   var playButton = null;
-  if (isEndless && info.endlessRankOn !== false) {
-    var fw = 42, fh = 78;
-    var fx = width - fw - 8;
-    var fy = Math.max((info.screenH || 560) / 2 - fh / 2, layout.panelY + 8);
-    rankButton = { x: fx, y: fy, w: fw, h: fh };
-    drawMilkFab(ctx, theme, rankButton, '无尽', '榜', 'podium');
-  }
-  // 泡泡图鉴：图鉴排行榜同款悬浮球，贴右缘、垂直居中在底部图鉴条带内（排行榜关闭或单幅/收藏册视图自动隐藏）
-  if (isWall && info.albumRankOn && info.sample && info.sample.h >= 96) {
-    var aw = 38, ah = 78;
-    var ax = width - aw - 8;
-    var ay = info.sample.y + info.sample.h / 2 - ah / 2;
-    albumRankButton = { x: ax, y: ay, w: aw, h: ah };
-    drawMilkFab(ctx, theme, albumRankButton, '图鉴', '榜', 'album');
-  }
   // 标题右对齐时避开右侧固定按钮
   var titleRight = isEndless ? layout.headRight
     : ((backButton || playButton) ? (backButton || playButton).x - 8 : layout.headRight);
@@ -1029,14 +962,18 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
   drawEmbossPanel(ctx, pad, panelY, panelW, panelH, 16);
 
   if (info.mode === 'endless') {
+    // 统计三栏：连爆分｜已戳破｜最高连爆；排行榜开启时在最高连爆后并入显眼「无尽榜 ›」按钮
     var stats = [
       { label: '连爆分', value: fmtScore(info.score || 0), color: theme.primaryDark },
       { label: '已戳破', value: String(info.popped || 0), color: theme.star },
       { label: '最高连爆', value: String(info.maxCombo || 0), color: theme.text }
     ];
-    var cellW = panelW / stats.length;
+    var btnW = info.endlessRankOn !== false ? 72 : 0;
+    var btnGap = btnW ? 6 : 0;
+    var cellW = (panelW - 24 - btnW - btnGap) / stats.length;
+    var statX = pad + 12;
     stats.forEach(function (item, i) {
-      var cellX = pad + cellW * i;
+      var cellX = statX + cellW * i;
       var cx = cellX + cellW / 2;
       if (i > 0) {
         ctx.strokeStyle = 'rgba(150,170,190,0.18)';
@@ -1054,6 +991,11 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
       ctx.font = '700 18px sans-serif';
       ctx.fillText(item.value, cx, panelY + 46);
     });
+    if (btnW) {
+      var ebH = Math.min(34, panelH - 14);
+      rankButton = { x: statX + cellW * stats.length + btnGap, y: panelY + (panelH - ebH) / 2, w: btnW, h: ebH };
+      drawRankBarButton(ctx, theme, rankButton, '无尽榜 ›');
+    }
   } else if (info.mode === 'relax' || info.mode === 'park') {
     // 解压关 / 乐园：倒计时 + 进度条
     ctx.textAlign = 'left';
@@ -1078,9 +1020,12 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
     ctx.font = '500 11px sans-serif';
     ctx.fillText(info.mode === 'park' ? (info.parkHintShort || info.parkHint || '轻松玩一会儿') : '放松解压中…', rx, ry + 24);
   } else if (info.mode === 'wall') {
-    // 三栏数据条：左「剩余贴纸」、中「当前形状/收藏」、右「拼贴进度/当前页」，不写空泛文案
+    // 三栏数据条：左「剩余贴纸」、中「当前形状/收藏」、右「拼贴进度/当前页」；
+    // 拼图视图在进度后并入显眼的「图鉴榜」按钮，不另占悬浮轨道
     var stats = info.wallStats || [];
-    var colW = (panelW - 24) / Math.max(1, stats.length);
+    var btnW = info.albumRankOn ? 72 : 0;
+    var btnGap = btnW ? 6 : 0;
+    var colW = (panelW - 24 - btnW - btnGap) / Math.max(1, stats.length);
     var statX = pad + 12;
     stats.forEach(function (item, i) {
       var cellX = statX + i * colW;
@@ -1101,6 +1046,11 @@ function drawHud(ctx, width, theme, info, safeTop, menuButton) {
       ctx.font = '700 ' + statFit.size + 'px sans-serif';
       ctx.fillText(statFit.text, cellX + colW / 2, panelY + 38);
     });
+    if (btnW) {
+      var brH = Math.min(34, panelH - 14);
+      albumRankButton = { x: statX + colW * stats.length + btnGap, y: panelY + (panelH - brH) / 2, w: btnW, h: brH };
+      drawRankBarButton(ctx, theme, albumRankButton, '图鉴榜 ›');
+    }
   } else {
     // 闯关：顶行三栏（倒计时｜进度条｜累计积分），底行目标与进度
     var innerX = pad + 16, innerW = panelW - 32, innerRight = pad + panelW - 16;
@@ -2705,10 +2655,7 @@ function drawShapeGuide(ctx, park, sample, theme, now, colorOf) {
   ctx.textBaseline = 'middle';
 
   var pad = 8;
-  // 悬浮球占右缘轨道时，左侧预览卡同步收窄，把宽度还给形状卡片
-  var infoW = (park && park.showAlbumFab)
-    ? Math.min(86, Math.max(64, sample.w * 0.22))
-    : Math.min(100, Math.max(70, sample.w * 0.26));
+  var infoW = Math.min(100, Math.max(70, sample.w * 0.26));
   var infoX = sample.x + pad;
   ctx.fillStyle = theme.primaryDark;
   ctx.font = '600 11px sans-serif';
@@ -2732,8 +2679,6 @@ function drawShapeGuide(ctx, park, sample, theme, now, colorOf) {
 
   var listX = infoX + infoW + 6;
   var listW = sample.w - pad * 2 - infoW - 6;
-  // 图鉴榜悬浮球开启时右缘留出竖排轨道（悬浮球 38 宽 + 间距），卡片不压在悬浮球下面
-  if (park && park.showAlbumFab) listW -= 40;
   var cardCols = 6;
   var cardGap = 4;
   var cardW = (listW - cardGap * (cardCols - 1)) / cardCols;

@@ -416,12 +416,12 @@ module.exports = {
    * 权限均设为「所有用户可读，仅创建者可写」，否则自动降级为只显示自己分数的提示，不影响好友榜。
    */
   leaderboard: {
-    // 单机审核期间整体关闭：首页「泡泡排行榜」入口与无尽榜悬浮球自动隐藏（备案/资质就绪后改回 true 即恢复）
-    key: 'score', dir: 'openDataContext', enabled: false,
-    national: { enabled: false, collection: 'global_rank', limit: 30 },
-    endless: { enabled: false, collection: 'endless_rank', limit: 30 },
+    // 全部排行榜开启：首页「泡泡排行榜」、无尽榜悬浮球、图鉴榜悬浮球
+    key: 'score', dir: 'openDataContext', enabled: true,
+    national: { enabled: true, collection: 'global_rank', limit: 30 },
+    endless: { enabled: true, collection: 'endless_rank', limit: 30 },
     // 图鉴排行榜：按收藏图鉴数量排名，入口是泡泡图鉴界面的侧边悬浮球
-    album: { enabled: false, collection: 'album_rank', limit: 30 }
+    album: { enabled: true, collection: 'album_rank', limit: 30 }
   },
 
   /**
@@ -431,8 +431,8 @@ module.exports = {
    * 云数据库集合权限建议设为「仅创建者可读写」（系统自动写 _openid）。
    */
   cloud: {
-    // 单机审核期间关闭云开发（不发起任何网络请求，纯本地存档）；备案通过后改回 true 恢复云存档
-    enabled: false,
+    // 开启云开发：初始化 wx.cloud（全国榜/无尽榜/图鉴榜读写依赖），并同步云端存档；未开通或断网自动降级为本地存档
+    enabled: true,
     // 留空使用 wx.cloud.DYNAMIC_CURRENT_ENV 自动绑定当前小程序开通的云环境；
     // 硬编码环境 ID 可能与开发者工具实际关联的环境不一致，导致 -501000 Env Not Exists。
     env: '',

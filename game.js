@@ -39,6 +39,7 @@ var bubbleStyle = 'classic'; // 本局泡泡质感：classic | mist | jelly
 var boardTab = 'friend';     // 泡泡排行榜页签：friend | national | endless
 var boardFromHome = false;   // 是否从首页打开排行榜，关闭后确定回首页
 var boardFromEndless = false; // 是否从无尽界面打开无尽排行榜，关闭后回到无尽
+var boardFromWall = false;   // 是否从泡泡图鉴打开图鉴排行榜，关闭后回到图鉴
 var nationalRows = null;     // 全国榜数据 [{nickname,score,isSelf}]
 var nationalStatus = 'idle'; // idle|loading|done|fail
 var endlessRows = null;      // 无尽榜数据 [{nickname,score,isSelf}]
@@ -393,7 +394,7 @@ var RANK_TIER_LINES = [
   ['抵达没有尽头的泡泡之巅', '永恒之光，从此上不封顶']
 ];
 
-/** 排行榜总开关：预览与线上都严格跟随 config.leaderboard.enabled（单机审核期间整体关闭） */
+/** 排行榜总开关：预览与线上都严格跟随 config.leaderboard.enabled */
 function lbOn() {
   return !!(config.leaderboard && config.leaderboard.enabled);
 }
@@ -405,7 +406,7 @@ function albumRankOn() {
   return !!(lb.album && lb.album.enabled);
 }
 
-/** 拉取图鉴排行榜：先上报我的收藏数，再读取前 N 名；浏览器预览无云环境时用演示数据看效果 */
+/** 拉取图鉴排行榜：先上报我的收藏数，再读取前 N 名；失败静默降级 */
 function loadAlbumRank() {
   if (!albumRankOn()) { albumStatus = 'fail'; return; }
   var cfg = (config.leaderboard && config.leaderboard.album) || {};
@@ -414,35 +415,21 @@ function loadAlbumRank() {
   var myVal = (record.walls && record.walls.length) || 0;
   platform.cloudRankSubmit(cfg.collection, myVal, record.nickname || '泡泡玩家', function () {
     platform.cloudRankFetch(cfg.collection, cfg.limit || 30, function (err, rows) {
-      if (!err && rows && rows.length) { albumRows = rows; albumStatus = 'done'; return; }
-      if (IS_PREVIEW) { albumRows = demoAlbumRows(myVal); albumStatus = 'done'; return; }
-      albumStatus = 'fail';
-      if (err) console.warn('[rank] album fetch failed', err);
+      if (err || !rows) {
+        albumStatus = 'fail';
+        if (err) console.warn('[rank] album fetch failed', err);
+        return;
+      }
+      albumRows = rows;
+      albumStatus = 'done';
     });
   });
 }
 
-/** 预览演示数据：示例玩家 + 自己的收藏数排序插入，仅浏览器预览可见 */
-function demoAlbumRows(myVal) {
-  var demo = [
-    { nickname: '泡泡圈圈', score: 18 },
-    { nickname: '彩虹小分队', score: 14 },
-    { nickname: 'Momo', score: 11 },
-    { nickname: '阿泡', score: 8 },
-    { nickname: '星河旅行者', score: 6 },
-    { nickname: '豆豆', score: 4 },
-    { nickname: '软糖软糖', score: 2 }
-  ];
-  var rows = demo.slice();
-  rows.push({ nickname: record.nickname || '泡泡玩家', score: myVal, isSelf: true });
-  rows.sort(function (a, b) { return b.score - a.score; });
-  return rows;
-}
-
-/** 收藏数变化后静默上报图鉴榜（生产环境） */
+/** 收藏数变化后静默上报图鉴榜 */
 function syncAlbumRank() {
   var lb = config.leaderboard || {};
-  if (IS_PREVIEW || !lb.enabled || !lb.album || !lb.album.enabled) return;
+  if (!lb.enabled || !lb.album || !lb.album.enabled) return;
   platform.cloudRankSubmit(lb.album.collection, (record.walls && record.walls.length) || 0,
     record.nickname || '泡泡玩家', function () {});
 }
@@ -498,7 +485,7 @@ function rankHelpTipFor(index) {
   return { text: pool[pick] || tier.name, sub: sub, tag: tag, progress: progress };
 }
 
-/** 关闭泡泡排行榜：从首页打开回首页，从无尽界面打开回无尽 */
+/** 关闭泡泡排行榜：从首页打开回首页，从无尽界面打开回无尽，从图鉴打开回图鉴 */
 function closeBoard() {
   boardFromHome = false;
   boardPanelRect = null;
@@ -506,6 +493,9 @@ function closeBoard() {
     if (boardFromEndless) {
       boardFromEndless = false;
       screen = 'endless';
+    } else if (boardFromWall) {
+      boardFromWall = false;
+      screen = 'wall';
     } else {
       startHome();
     }
@@ -1337,7 +1327,7 @@ function buildParkHud(now) {
 function buildWallHud() {
   var albumCount = park && park.walls ? park.walls.length : ((record.walls && record.walls.length) || 0);
   var stickers = park ? park.stickers : (record.stickers || 0);
-  // 图鉴榜悬浮球只出现在拼图主视图（viewAlbum === -1），且高度足够时才展示
+  // 图鉴榜按钮只出现在拼图主视图（viewAlbum === -1），并入顶部三栏信息条末尾
   if (park) park.showAlbumFab = albumRankOn() && park.viewAlbum === -1;
   var stats;
   if (park && park.viewAlbum === -1) {
@@ -1375,7 +1365,7 @@ function buildWallHud() {
     wallStats: stats,
     viewAlbum: park ? park.viewAlbum : -1,
     albumCount: albumCount,
-    // 图鉴榜悬浮球：贴右缘、垂直居中在图鉴条带内
+    // 图鉴榜按钮：拼贴进度后的显眼胶囊
     albumRankOn: albumRankOn(),
     sample: (park && park.viewAlbum === -1 && park.sample && park.sample.h >= 96) ? park.sample : null
   };
@@ -1388,8 +1378,7 @@ function buildEndlessHud() {
     score: endlessGame ? endlessGame.score : 0,
     popped: endlessGame ? endlessGame.popped : 0,
     maxCombo: endlessGame ? endlessGame.maxCombo : 0,
-    screenH: sys.height, // 无尽榜悬浮球垂直居中用
-    // 单机审核期间排行榜关闭：无尽榜悬浮球自动隐藏
+    // 排行榜开启时在「最高连爆」后显示无尽榜按钮
     endlessRankOn: lbOn() && (!!lb.endless && lb.endless.enabled !== false)
   };
 }
@@ -1856,6 +1845,7 @@ function onTap(x, y) {
         boardTab = 'friend';
         boardFromHome = true;
         boardFromEndless = false;
+        boardFromWall = false;
         loadNationalRank();
         screen = 'board';
         return;
@@ -1972,6 +1962,7 @@ function onTap(x, y) {
         boardTab = 'endless';
         boardFromEndless = true;
         boardFromHome = false;
+        boardFromWall = false;
         loadEndlessRank();
         screen = 'board';
         return;
@@ -1982,6 +1973,7 @@ function onTap(x, y) {
         boardTab = 'album';
         boardFromHome = false;
         boardFromEndless = false;
+        boardFromWall = true;
         loadAlbumRank();
         screen = 'board';
         return;

@@ -92,16 +92,24 @@ sizes.forEach(function (sz) {
   if (wallHud.playButton) throw new Error('贴纸墙不应出现闯关入口 ' + w);
   assert.ok(!wallHud.levelButton, '贴纸墙不显示关卡按钮 ' + w);
   assert.ok(wallHud.skinButton && wallHud.skinButton.x <= w * 0.06 + 1, '贴纸墙皮肤入口贴左 ' + w);
-  // 图鉴榜悬浮球：拼图视图有、贴右缘；开关关闭或非拼图视图（无 sample）不显示
+  // 图鉴榜按钮：拼图视图并入顶部三栏信息条末尾（拼贴进度后），显眼单行胶囊；关闭时隐藏
+  var wallStats = [
+    { label: '剩余泡泡贴纸', value: '0' },
+    { label: '当前形状', value: '火箭' },
+    { label: '拼贴进度', value: '0/38' }
+  ];
   var wallFabHud = render.drawHud(ctx, w, theme, {
-    mode: 'wall', stickers: 2, skinName: '晨曦海蓝', albumRankOn: true,
-    sample: { x: 10, y: 300, w: w - 20, h: 120 }
+    mode: 'wall', stickers: 2, skinName: '晨曦海蓝', albumRankOn: true, wallStats: wallStats
   }, 47, menu);
-  assert.ok(wallFabHud.albumRankButton, '图鉴界面有图鉴榜悬浮球 ' + w);
-  assert.ok(wallFabHud.albumRankButton.x + wallFabHud.albumRankButton.w <= w - 4, '图鉴榜悬浮球贴右缘 ' + w);
-  assert.ok(wallFabHud.albumRankButton.w >= 38 && wallFabHud.albumRankButton.h >= 70, '图鉴榜悬浮球为竖排胶囊 ' + w);
-  var wallNoFab = render.drawHud(ctx, w, theme, { mode: 'wall', stickers: 2, skinName: '晨曦海蓝' }, 47, menu);
-  assert.ok(!wallNoFab.albumRankButton, '图鉴榜关闭或非拼图视图时悬浮球隐藏 ' + w);
+  assert.ok(wallFabHud.albumRankButton, '图鉴界面有图鉴榜按钮 ' + w);
+  assert.ok(wallFabHud.albumRankButton.x > w * 0.6, '图鉴榜按钮在三栏信息条末尾 ' + w);
+  assert.ok(wallFabHud.albumRankButton.x + wallFabHud.albumRankButton.w <= w - 12, '图鉴榜按钮不超出信息条 ' + w);
+  assert.ok(wallFabHud.albumRankButton.w >= 60 && wallFabHud.albumRankButton.h <= 40,
+    '图鉴榜按钮为单行显眼胶囊 ' + w);
+  var wallNoFab = render.drawHud(ctx, w, theme, {
+    mode: 'wall', stickers: 2, skinName: '晨曦海蓝', wallStats: wallStats
+  }, 47, menu);
+  assert.ok(!wallNoFab.albumRankButton, '图鉴榜关闭时按钮隐藏 ' + w);
   render.drawBlowPark(ctx, { bubbles: [{ x: 80, y: 200, r: 22, colorId: 'blue' }], holding: true, holdX: 100, holdY: 300, growR: 28 }, theme, 1000, function (id) { return config.colors[0]; });
   render.drawBurstPark(ctx, { cx: 160, cy: 320, minR: 28, maxR: 92, r: 70, holding: true, shake: 0.8, colorIndex: 0, popping: null }, theme, 1000, function () { return config.colors[4]; });
   render.drawPopPark(ctx, { bubbles: [{ x: 80, y: 240, r: 22, colorId: 'green' }] }, theme, 1000, function () { return config.colors[3]; });
@@ -115,8 +123,8 @@ sizes.forEach(function (sz) {
   assert.strictEqual(guide.shapes.filter(function (card) { return card.unlocked; }).length, 12, '泡泡墙样例与自由拼全部直接开放');
   assert.ok(guide.shapes.every(function (card) { return card.rect.y + card.rect.h <= wl.sample.y + wl.sample.h + 1; }), '形状卡片不超出图鉴条带');
   var guideFab = render.drawWall(ctx, Object.assign({}, wallBase, { placed: [], stickers: parkLogic.SHAPES[0].need, selectedShape: 0, viewAlbum: -1, showAlbumFab: true }), theme, 1000, colorStub);
-  assert.ok(guideFab.shapes.every(function (card) { return card.rect.x + card.rect.w <= wl.sample.x + wl.sample.w - 46; }),
-    '开启图鉴榜悬浮球时卡片让出右缘轨道（悬浮球 38 宽 + 间距）');
+  assert.deepStrictEqual(guideFab.shapes.map(function (c) { return c.rect; }), guide.shapes.map(function (c) { return c.rect; }),
+    '开启图鉴榜悬浮按钮时底部图鉴条带卡片布局不变（不挤压换行）');
   assert.ok(wl.board.w >= wl.sample.h, '拼图画板横向铺满，图鉴为下方横条 ' + w);
   var arcCount = 0;
   var liveCtx = new Proxy({
@@ -160,9 +168,11 @@ sizes.forEach(function (sz) {
   assert.ok(!endlessHudBtns.levelButton, '无尽 HUD 不显示关卡入口 ' + w);
   assert.ok(!endlessHudBtns.playButton, '无尽 HUD 不显示闯关入口 ' + w);
   assert.ok(endlessHudBtns.homeButton, '无尽 HUD 有返回按钮 ' + w);
-  assert.ok(endlessHudBtns.rankButton, '无尽 HUD 有无尽榜悬浮球 ' + w);
-  assert.ok(endlessHudBtns.rankButton.x + endlessHudBtns.rankButton.w <= w - 4, '无尽榜悬浮球贴屏幕右缘 ' + w);
-  assert.ok(endlessHudBtns.rankButton.w >= 38 && endlessHudBtns.rankButton.h >= 70, '无尽榜悬浮球为竖排胶囊 ' + w);
+  assert.ok(endlessHudBtns.rankButton, '无尽 HUD 有无尽榜按钮 ' + w);
+  assert.ok(endlessHudBtns.rankButton.x > w * 0.6, '无尽榜按钮在统计三栏末尾 ' + w);
+  assert.ok(endlessHudBtns.rankButton.x + endlessHudBtns.rankButton.w <= w - 12, '无尽榜按钮不超出信息条 ' + w);
+  assert.ok(endlessHudBtns.rankButton.w >= 60 && endlessHudBtns.rankButton.h <= 40,
+    '无尽榜按钮为单行显眼胶囊 ' + w);
   assert.ok(!endlessHudBtns.backButton, '无尽 HUD 不显示贴纸墙返回 ' + w);
   assert.ok(!endlessHudBtns.skinButton, '无尽 HUD 不显示皮肤入口 ' + w);
   ok('无尽 HUD ' + w + 'x' + h);
@@ -431,11 +441,11 @@ var titleCapture = new Proxy({
   assert.ok(title && title.align === 'center', '无尽标题在吸顶栏居中 ' + sz[0]);
   assert.ok(title.x - title.text.length * 6 >= btnsT.homeButton.x + btnsT.homeButton.w + 8, '无尽标题不压返回按钮 ' + sz[0]);
   assert.ok(title.x + title.text.length * 6 <= menuT.left - 8, '无尽标题不压微信胶囊 ' + sz[0]);
-  assert.ok(btnsT.rankButton.x + btnsT.rankButton.w <= sz[0], '无尽榜悬浮球贴右缘不越界 ' + sz[0]);
-  assert.ok(btnsT.rankButton.y > 120, '无尽榜悬浮球在屏幕中部，不压吸顶栏 ' + sz[0]);
+  assert.ok(btnsT.rankButton.x + btnsT.rankButton.w <= sz[0] - 12, '无尽榜按钮不越界 ' + sz[0]);
+  assert.ok(btnsT.rankButton.y > 120, '无尽榜按钮在统计条内，不压吸顶栏 ' + sz[0]);
   assert.ok(btnsT.homeButton.x + btnsT.homeButton.w <= menuT.left - 8, '返回按钮避开微信胶囊 ' + sz[0]);
 });
-ok('无尽模式标题与返回不重叠，无尽榜为侧边悬浮球');
+ok('无尽模式标题与返回不重叠，无尽榜并入统计条末尾');
 
 // 三色目标 + 三色进度 + 色块 chips 不重叠（HUD 布局回归）
 var hudTexts2 = [], hudDots = [];
