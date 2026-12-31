@@ -421,8 +421,13 @@ module.exports = {
   },
 
   share: {
-    title: '捏泡泡砰砰闯关，25关玩法各不同，来比比谁通关更多！',
-    freshTitle: '来捏泡泡砰砰闯关，你能过几关？'
+    title: '这关我卡了好几次才捏爆！超解压的泡泡小游戏，敢来试试吗？',
+    freshTitle: '捏泡泡根本停不下来！这关你能过几关？',
+    // 分享得道具（不是贴纸）：通关逆袭、拼好图鉴、今日补给引导，每日最多 3 次
+    itemReward: 1,
+    dailyLimit: 3,
+    // 同关连续失败达到此次数后通关，弹出「终于过了」逆袭分享引导
+    comebackFails: 3
   },
 
   /**
@@ -448,12 +453,12 @@ module.exports = {
    * 权限均设为「所有用户可读，仅创建者可写」，否则自动降级为只显示自己分数的提示，不影响好友榜。
    */
   leaderboard: {
-    // 全部排行榜开启：首页「泡泡排行榜」、无尽榜悬浮球、图鉴榜悬浮球
-    key: 'score', dir: 'openDataContext', enabled: true,
-    national: { enabled: true, collection: 'global_rank', limit: 30 },
-    endless: { enabled: true, collection: 'endless_rank', limit: 30 },
-    // 图鉴排行榜：按收藏图鉴数量排名，入口是泡泡图鉴界面的侧边悬浮球
-    album: { enabled: true, collection: 'album_rank', limit: 30 }
+    // 先关闭全部排行榜入口：首页「泡泡排行榜」、无尽统计条「无尽榜」、图鉴信息条「图鉴榜」一并隐藏；
+    // 需要重新开放时把总开关与对应子开关改回 true 即可，入口与云端上报链路都保留
+    key: 'score', dir: 'openDataContext', enabled: false,
+    national: { enabled: false, collection: 'global_rank', limit: 30 },
+    endless: { enabled: false, collection: 'endless_rank', limit: 30 },
+    album: { enabled: false, collection: 'album_rank', limit: 30 }
   },
 
   /**
@@ -1138,6 +1143,7 @@ function createRecord() {
     seasonMonth: '', clearedMonth: '', monthBadges: 0, updatedAt: 0,
     stars: {}, rebirth: 0,
     itemDate: '', itemClaimDate: '', itemAdDate: '', emergencyDate: '', stickerAdDate: '',
+    shareRewardDate: '', shareRewardCount: 0,
     emergencyGiven: false, items: { time: 0, ease: 0, hint: 0 }
   };
 }
@@ -1320,6 +1326,37 @@ function claimAdItem(record, id, config, now) {
   if (!giveItem(record, id, config)) return false;
   record.itemAdDate = dayKey(now);
   return true;
+}
+
+/** 分享得道具：按自然日限制次数，通关逆袭/拼好图鉴/今日补给共用同一额度 */
+function shareRewardStatus(record, config, now) {
+  var cfg = (config && config.share) || {};
+  var limit = Math.max(0, Math.floor(Number(cfg.dailyLimit) || 3));
+  var reward = Math.max(1, Math.floor(Number(cfg.itemReward) || 1));
+  var today = dayKey(now);
+  var used = (record && record.shareRewardDate === today)
+    ? Math.max(0, Math.floor(Number(record.shareRewardCount) || 0)) : 0;
+  return {
+    reward: reward, limit: limit, used: used,
+    left: Math.max(0, limit - used), canClaim: used < limit
+  };
+}
+
+/** 领取一次分享道具奖励（降难度道具，隔天背包清空）；返回 { item, reward, left }，次数用完返回 null */
+function claimShareReward(record, config, now, id) {
+  var st = shareRewardStatus(record, config, now);
+  if (!record || !st.canClaim) return null;
+  itemStatus(record, config, now); // 跨天先清空昨日道具背包
+  var ids = itemIds(config);
+  var pick = id || ids[Math.floor(Math.random() * ids.length)];
+  if (!giveItem(record, pick, config)) return null;
+  var today = dayKey(now);
+  if (record.shareRewardDate !== today) {
+    record.shareRewardDate = today;
+    record.shareRewardCount = 0;
+  }
+  record.shareRewardCount = (record.shareRewardCount || 0) + 1;
+  return { item: pick, reward: st.reward, left: Math.max(0, st.left - 1) };
 }
 
 /** 首次卡关 5 次直接送应急道具；之后只引导主动领取，返回赠送的道具 id 或 null */
@@ -1535,6 +1572,8 @@ function normalizeRecord(raw) {
     itemAdDate: validDayKey(r.itemAdDate),
     emergencyDate: validDayKey(r.emergencyDate),
     stickerAdDate: validDayKey(r.stickerAdDate),
+    shareRewardDate: validDayKey(r.shareRewardDate),
+    shareRewardCount: Math.max(0, Math.floor(Number(r.shareRewardCount) || 0)),
     emergencyGiven: !!r.emergencyGiven,
     items: normalizeItemBag(r.items),
     updatedAt: Math.max(0, Number(r.updatedAt) || 0)
@@ -2674,6 +2713,8 @@ module.exports = {
   giveItem: giveItem,
   claimDailyItem: claimDailyItem,
   claimAdItem: claimAdItem,
+  shareRewardStatus: shareRewardStatus,
+  claimShareReward: claimShareReward,
   grantEmergencyItem: grantEmergencyItem,
   applyItemToStage: applyItemToStage,
   homeStatus: homeStatus,
@@ -3764,6 +3805,16 @@ function onHide(handler) {
   }
 }
 
+/** 回到前台：用来补拉激励视频缓存，避免切回来点广告时空白 */
+function onShow(handler) {
+  if (isWx && wx.onShow) wx.onShow(handler);
+  else if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) handler();
+    });
+  }
+}
+
 /** 轻震动反馈 */
 function vibrateShort() {
   if (isWx && wx.vibrateShort) wx.vibrateShort({ type: 'light' });
@@ -4044,6 +4095,11 @@ function playCombo(count) { audio.playCombo(count); }
 var rewardedAd = null;
 var rewardedClose = null;
 var rewardedError = null;
+var rewardedReady = false;      // onLoad 已就绪：直接 show()，不再多一次 load() 往返
+var rewardedLoading = false;    // 单飞预加载，避免并发 load() 触发 1004
+var rewardedBusy = false;       // 正在展示，防止连点重复拉起
+var rewardedTimer = null;
+var rewardedRetryCount = 0;
 
 function adsConfigured(ads) {
   return !!(ads && ads.enabled && ads.rewardedReviveId);
@@ -4076,31 +4132,105 @@ function canOfferRevive(ads) {
   return canShowRewarded(ads);
 }
 
+function clearRewardedTimer() {
+  if (rewardedTimer !== null && typeof clearTimeout === 'function') clearTimeout(rewardedTimer);
+  rewardedTimer = null;
+}
+
+/** 失败后退避重试，避免频繁 load() 反而把 1004 放大 */
+function scheduleRewarded(delayMs) {
+  if (rewardedTimer !== null) return;
+  if (typeof setTimeout !== 'function') return;
+  rewardedTimer = setTimeout(function () {
+    rewardedTimer = null;
+    preloadRewarded(0);
+  }, delayMs);
+}
+
+function rewardedRetryDelay(err) {
+  var code = adErrorCode(err || rewardedError);
+  var base = code === 1004 ? 6000 : 3000;
+  return Math.min(30000, base * Math.pow(1.5, Math.min(4, rewardedRetryCount)));
+}
+
+/**
+ * 预热激励视频：启动、回到前台、进入关卡/补给/图鉴、广告关闭后都会调用。
+ * 已就绪或正在加载时直接跳过，保证入口一点即播，减少「点了没弹出」。
+ */
+function preloadRewarded(delayMs) {
+  if (!isWx || !rewardedAd || typeof rewardedAd.load !== 'function') return;
+  if (rewardedBusy || rewardedReady || rewardedLoading) return;
+  if (delayMs > 0) { scheduleRewarded(delayMs); return; }
+  clearRewardedTimer();
+  rewardedLoading = true;
+  try {
+    var p = rewardedAd.load();
+    if (p && typeof p.then === 'function') {
+      p.then(function () {
+        rewardedLoading = false;
+        rewardedReady = true;
+        rewardedError = null;
+        rewardedRetryCount = 0;
+      }, function (err) {
+        rewardedLoading = false;
+        rewardedReady = false;
+        rewardedError = err || rewardedError || { errMsg: 'ad load failed' };
+        rewardedRetryCount++;
+        scheduleRewarded(rewardedRetryDelay());
+      });
+    } else {
+      // 老版本基础库 load() 不返回 Promise，靠 onLoad / onError 更新状态
+      rewardedLoading = false;
+    }
+  } catch (err) {
+    rewardedLoading = false;
+    rewardedError = err || rewardedError;
+    rewardedRetryCount++;
+    scheduleRewarded(rewardedRetryDelay());
+  }
+}
+
 function initAds(ads) {
+  clearRewardedTimer();
   rewardedAd = null;
   rewardedClose = null;
   rewardedError = null;
+  rewardedReady = false;
+  rewardedLoading = false;
+  rewardedBusy = false;
+  rewardedRetryCount = 0;
   if (!isWx || !adsConfigured(ads) || typeof wx.createRewardedVideoAd !== 'function') return;
   try {
     rewardedAd = wx.createRewardedVideoAd({ adUnitId: ads.rewardedReviveId });
     rewardedAd.onLoad(function () {
+      rewardedLoading = false;
+      rewardedReady = true;
       rewardedError = null;
+      rewardedRetryCount = 0;
+      clearRewardedTimer();
     });
     rewardedAd.onError(function (err) {
+      rewardedLoading = false;
+      rewardedReady = false;
       rewardedError = err || { errMsg: 'ad error' };
+      if (!rewardedBusy) {
+        rewardedRetryCount++;
+        scheduleRewarded(rewardedRetryDelay());
+      }
     });
     rewardedAd.onClose(function (res) {
       var watched = !res || res.isEnded;
       var cb = rewardedClose;
       rewardedClose = null;
+      rewardedBusy = false;
+      rewardedReady = false;
       if (cb) cb(!!watched);
+      // 关闭后马上补拉下一条，连续看广告不用等
+      preloadRewarded(400);
     });
-    if (typeof rewardedAd.load === 'function') {
-      rewardedAd.load().catch(function (err) {
-        rewardedError = err || rewardedError;
-      });
-    }
+    preloadRewarded(0);
   } catch (e) {
+    clearRewardedTimer();
     rewardedAd = null;
   }
 }
@@ -4112,35 +4242,77 @@ function initAds(ads) {
  */
 function showRewardedVideo(ads, done) {
   var finish = typeof done === 'function' ? done : noop;
+  var finished = false;
+  var end = function (watched, err) {
+    if (finished) return;
+    finished = true;
+    finish(!!watched, err);
+  };
   if (!canShowRewarded(ads)) {
-    finish(false, { errMsg: 'ads unavailable' });
+    end(false, { errMsg: 'ads unavailable' });
     return;
   }
   if (!isWx) {
-    finish(true);
+    end(true);
     return;
   }
   if (!rewardedAd) {
-    finish(false, rewardedError || { errMsg: 'ad not ready' });
+    end(false, rewardedError || { errMsg: 'ad not ready' });
     return;
   }
+  if (rewardedBusy) {
+    end(false, { errMsg: 'ad showing' });
+    return;
+  }
+  clearRewardedTimer();
+  rewardedBusy = true;
   rewardedClose = function (watched) {
-    finish(!!watched);
+    rewardedClose = null;
+    rewardedBusy = false;
+    rewardedReady = false;
+    end(!!watched);
+    preloadRewarded(400);
+  };
+  var loading = !rewardedReady;
+  if (loading && wx.showLoading) {
+    try { wx.showLoading({ title: '广告加载中', mask: true }); } catch (e) {}
+  }
+  var hideLoading = function () {
+    if (loading && wx.hideLoading) { try { wx.hideLoading(); } catch (e) {} }
   };
   var tryShow = function () {
-    return rewardedAd.show();
+    if (rewardedReady || typeof rewardedAd.load !== 'function') return rewardedAd.show();
+    var p = rewardedAd.load();
+    return (p && typeof p.then === 'function' ? p : Promise.resolve()).then(function () {
+      rewardedLoading = false;
+      rewardedReady = true;
+      rewardedError = null;
+      return rewardedAd.show();
+    });
   };
-  var start = typeof rewardedAd.load === 'function'
-    ? rewardedAd.load().then(tryShow)
-    : tryShow();
-  start.catch(function () {
-    var retry = typeof rewardedAd.load === 'function'
-      ? rewardedAd.load().then(tryShow)
-      : tryShow();
-    return retry;
-  }).catch(function (err) {
-    rewardedClose = null;
-    finish(false, err || rewardedError || { errMsg: 'ad show failed' });
+  var wait = function (ms) {
+    return new Promise(function (resolve) {
+      if (typeof setTimeout === 'function') setTimeout(resolve, ms);
+      else resolve();
+    });
+  };
+  tryShow().catch(function () {
+    // 首次失败多为缓存过期或广告未就绪：短暂等待后补拉一次再播
+    return wait(500).then(function () {
+      rewardedReady = false;
+      return tryShow();
+    });
+  }).then(function () {
+    hideLoading();
+  }, function (err) {
+    hideLoading();
+    if (rewardedClose) { rewardedClose = null; rewardedBusy = false; }
+    rewardedLoading = false;
+    rewardedReady = false;
+    rewardedError = err || rewardedError || { errMsg: 'ad show failed' };
+    rewardedRetryCount++;
+    end(false, rewardedError);
+    scheduleRewarded(Math.max(2500, rewardedRetryDelay()));
   });
 }
 
@@ -4159,6 +4331,8 @@ module.exports = {
   onShareAppMessage: onShareAppMessage,
   onShareTimeline: onShareTimeline,
   onHide: onHide,
+  onShow: onShow,
+  preloadRewarded: preloadRewarded,
   vibrateShort: vibrateShort,
   vibrateLong: vibrateLong,
   setUserScore: setUserScore,
@@ -5756,8 +5930,47 @@ function drawModal(ctx, width, height, theme, data, now) {
   var panelW = width * 0.86;
   var lines = data.lines || [];
   var lineH = 23;
-  var triple = !!(data.extra && data.primary && data.secondary);
-  var panelH = 156 + lines.length * lineH + (triple ? 44 : 0);
+  var share = data.share ? {
+    label: data.share.label, shortLabel: data.share.shortLabel,
+    action: data.share.action, source: data.share.source, fails: data.share.fails, style: 'primary'
+  } : null;
+  var extra = data.extra ? {
+    label: data.extra.label, action: data.extra.action,
+    style: (data.extra && data.secondary && !data.primary) ? 'primary' : 'soft'
+  } : null;
+  var secondary = data.secondary ? {
+    label: data.secondary.label, action: data.secondary.action, style: 'ghost'
+  } : null;
+  var primary = data.primary ? {
+    label: data.primary.label, action: data.primary.action, style: 'primary'
+  } : null;
+  // 按钮行：分享与主按钮始终并排，广告翻倍等额外按钮单独占一行
+  var btnRows = [];
+  if (share && extra && primary && secondary) {
+    btnRows.push([share, extra], [secondary, primary]);
+  } else if (share && extra && primary) {
+    btnRows.push([extra], [share, primary]);
+  } else if (share && primary && secondary) {
+    btnRows.push([share, secondary], [primary]);
+  } else if (share && extra && secondary) {
+    btnRows.push([share, extra], [secondary]);
+  } else {
+    var flat = [];
+    if (share) flat.push(share);
+    if (extra && secondary && !primary) {
+      // 失败弹窗：左「重试本关」透白磨砂，右「看广告复活」实心
+      flat.push(secondary, extra);
+    } else {
+      if (extra) flat.push(extra);
+      if (secondary) flat.push(secondary);
+      if (primary) flat.push(primary);
+    }
+    if (flat.length) {
+      btnRows.push(flat.slice(0, 2));
+      if (flat.length > 2) btnRows.push(flat.slice(2));
+    }
+  }
+  var panelH = 156 + lines.length * lineH + (btnRows.length > 1 ? 44 : 0);
   var x = (width - panelW) / 2;
   var y = (height - panelH) / 2;
   var cx = width / 2;
@@ -5806,51 +6019,23 @@ function drawModal(ctx, width, height, theme, data, now) {
   var innerW = panelW - side * 2;
   var pairW = (innerW - gap) / 2;
   var leftX = x + side;
-  var rightX = leftX + pairW + gap;
-  var btnH = 44;
-
-  if (triple) {
-    // 三个按钮：广告入口单独一行淡主题色磨砂，主/次并排等宽
-    var eRect0 = { x: leftX, y: btnY - 52, w: innerW, h: 40 };
-    drawButton(ctx, theme, eRect0, data.extra.label, 'soft');
-    btns.push({ rect: eRect0, action: data.extra.action });
-    var sRect0 = { x: leftX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, sRect0, data.secondary.label, 'ghost');
-    btns.push({ rect: sRect0, action: data.secondary.action });
-    var pRect0 = { x: rightX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, pRect0, data.primary.label, 'primary');
-    btns.push({ rect: pRect0, action: data.primary.action });
-  } else if (data.extra && data.primary) {
-    // 通关弹窗：左广告入口淡磨砂，右主按钮渐变实心，并排等宽
-    var pairE = { x: leftX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, pairE, data.extra.label, 'soft');
-    btns.push({ rect: pairE, action: data.extra.action });
-    var pairP = { x: rightX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, pairP, data.primary.label, 'primary');
-    btns.push({ rect: pairP, action: data.primary.action });
-  } else if (data.extra && data.secondary) {
-    // 失败弹窗：左「重试本关」透白磨砂，右「看广告复活」实心，并排等宽
-    var pairS = { x: leftX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, pairS, data.secondary.label, 'ghost');
-    btns.push({ rect: pairS, action: data.secondary.action });
-    var pairEV = { x: rightX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, pairEV, data.extra.label, 'primary');
-    btns.push({ rect: pairEV, action: data.extra.action });
-  } else if (data.primary && data.secondary) {
-    var sRect = { x: leftX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, sRect, data.secondary.label, 'ghost');
-    btns.push({ rect: sRect, action: data.secondary.action });
-    var pRect = { x: rightX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, pRect, data.primary.label, 'primary');
-    btns.push({ rect: pRect, action: data.primary.action });
-  } else {
-    var only = data.extra || data.secondary || data.primary;
-    if (only) {
-      var bRect = { x: leftX, y: btnY, w: innerW, h: btnH };
-      drawButton(ctx, theme, bRect, only.label, 'primary');
-      btns.push({ rect: bRect, action: only.action });
+  var rowStartY = btnY - (btnRows.length - 1) * 52;
+  btnRows.forEach(function (row, ri) {
+    var ry = rowStartY + ri * 52;
+    var rh = (btnRows.length > 1 && ri < btnRows.length - 1) ? 40 : 44;
+    if (row.length === 1) {
+      var one = row[0];
+      var bRect = { x: leftX, y: ry, w: innerW, h: rh };
+      drawButton(ctx, theme, bRect, one.label, one.style);
+      btns.push({ rect: bRect, action: one.action, source: one.source, fails: one.fails });
+      return;
     }
-  }
+    row.forEach(function (item, ii) {
+      var b = { x: leftX + ii * (pairW + gap), y: ry, w: pairW, h: rh };
+      drawButton(ctx, theme, b, item.shortLabel || item.label, item.style);
+      btns.push({ rect: b, action: item.action, source: item.source, fails: item.fails });
+    });
+  });
 
   ctx.restore();
   return btns;
@@ -7786,8 +7971,9 @@ function drawSupply(ctx, width, height, theme, info, safeTop, safeBottom, menuBu
 
   var panelW = Math.min(width * 0.92, 400);
   var minTop = overlayTop(safeTop, menuButton);
-  var rows = d.adOn ? 3 : 2;
-  var panelH = pick ? 348 : (154 + rows * 64 + (rows === 2 ? 8 : 0));
+  var rows = (d.adOn ? 3 : 2) + (d.shareOn ? 1 : 0);
+  var rowH = rows >= 4 ? 58 : 64;
+  var panelH = pick ? 348 : (154 + rows * rowH + (rows === 2 ? 8 : 0));
   panelH = Math.min(panelH, height - minTop - (safeBottom || 0) - 12);
   var x = (width - panelW) / 2;
   var y = Math.max(minTop, (height - panelH) / 2 - 4);
@@ -7841,27 +8027,38 @@ function drawSupply(ctx, width, height, theme, info, safeTop, safeBottom, menuBu
         title: '看广告解锁 1 个道具',
         sub: '每日限 1 次 · 看完三选一',
         action: 'supply-ad', enabled: !!d.canAd,
-        label: d.canAd ? '看广告' : '今日已看'
+        label: d.canAd ? (d.adRetry ? '重试' : '看广告') : '今日已看'
+      });
+    }
+    if (d.shareOn) {
+      list.push({
+        title: '分享得 ' + (d.shareReward || 1) + ' 个降难度道具',
+        sub: '失败重启可降难度 · 今日剩 ' + (d.shareLeft || 0) + ' 次',
+        action: 'supply-share', enabled: !!d.canShare,
+        label: d.canShare ? '分享领取' : '已领完'
       });
     }
     for (var i = 0; i < list.length; i++) {
       var item = list[i];
-      var ry = y + 66 + i * 64;
+      var ry = y + 66 + i * rowH;
       ctx.fillStyle = item.enabled ? 'rgba(120,150,180,0.09)' : 'rgba(140,155,175,0.05)';
       roundRect(ctx, rowX, ry, rowW, 56, 14);
       ctx.fill();
       ctx.textAlign = 'left';
       ctx.fillStyle = item.enabled ? theme.text : muted;
-      ctx.font = '700 13px sans-serif';
-      ctx.fillText(item.title, rowX + 14, ry + 19);
+      var textMaxW = Math.max(40, rowW - 84 - 20);
+      var tFit = fitText(ctx, item.title, textMaxW, 13, 10, '700');
+      ctx.font = '700 ' + tFit.size + 'px sans-serif';
+      ctx.fillText(tFit.text, rowX + 14, ry + 19);
       ctx.fillStyle = muted;
-      ctx.font = '500 10.5px sans-serif';
-      ctx.fillText(item.sub, rowX + 14, ry + 38);
+      var sFit = fitText(ctx, item.sub, textMaxW, 10.5, 8.5, '500');
+      ctx.font = '500 ' + sFit.size + 'px sans-serif';
+      ctx.fillText(sFit.text, rowX + 14, ry + 38);
       var btnRect = { x: rowX + rowW - 84, y: ry + 12, w: 72, h: 32 };
       drawButton(ctx, theme, btnRect, item.label, item.enabled ? 'primary' : 'soft');
       if (item.enabled) buttons.push({ rect: btnRect, action: item.action });
     }
-    var bagY = y + 66 + list.length * 64 + 6;
+    var bagY = y + 66 + list.length * rowH + 6;
     var bagText = '我的道具：' + ids.map(function (id) {
       return (metas[id] ? metas[id].name : id) + ' ×' + (bag[id] || 0);
     }).join(' · ');
@@ -8124,6 +8321,7 @@ var pendingAutoNext = null; // 演出结束后自动进下一关（普通关）
 var failStreak = 0;         // 同一关连续失败次数，达 3 次后给卡关锦囊，达 5 次触发道具兜底
 var failStageLevel = 0;     // 记录连续失败对应的关卡
 var supplyPick = null;      // 今日补给三选一视图：null | 'daily' | 'ad'
+var supplyAdFailed = false; // 补给页广告拉起失败：按钮改为「重试」并给提示
 var supplyFrom = 'home';    // 补给页来源：home | play | fail
 var pausedModal = null;     // 打开补给/道具页时暂存的弹窗，关闭后恢复
 var supplyPanelRect = null; // 补给面板区域，用于点遮罩关闭
@@ -8609,6 +8807,7 @@ function startStage(cleared, itemId) {
     startEndless();
     return;
   }
+  platform.preloadRewarded();
   rollBubbleStyle();
   rollDailyChip(Date.now());
   stageBoost = itemId || null;
@@ -8657,6 +8856,7 @@ function startPark(kind) {
 }
 
 function startWall() {
+  platform.preloadRewarded();
   screen = 'wall'; mode = 'wall';
   // 先清掉上一面墙，避免用旧贴纸数算可用高度（广告按钮会与图鉴条带重叠）
   park = null;
@@ -8698,9 +8898,21 @@ function supplyToast(text) {
   skinTip = { text: text, born: Date.now(), duration: 2000 };
 }
 
+/** 广告没拉起来：展示可读原因，并把原入口改成「重试」按钮，不用退出重进 */
+function adFailRetry(err, retryLabel, retryAction, fallbackText) {
+  var msg = err ? platform.adFailMessage(err) : (fallbackText || '广告暂时无法播放');
+  skinTip = { text: msg + '，可点「重试」再看', born: Date.now(), duration: 2800 };
+  if (modal && retryAction && modal.extra && modal.extra.action === retryAction) {
+    modal.extra = { label: '重试' + retryLabel, action: retryAction };
+  }
+  supplyAdFailed = true;
+}
+
 function openSupply(from) {
+  platform.preloadRewarded();
   supplyFrom = from || 'home';
   supplyPick = null;
+  supplyAdFailed = false;
   pausedModal = modal;
   modal = null;
   screen = 'supply';
@@ -8749,7 +8961,12 @@ function onSupplyAction(a, id) {
     rollDailyChip(now);
     rollHomeTagline(now);
     supplyToast('泡泡贴纸 +' + n + ' · 签到积分 +' + logic.dailyScoreBonus(record, config) +
-      (after.index > before.index ? ' · 升段位啦！' : ''));
+      (after.index > before.index ? ' · 升段位啦！' : '') +
+      (shareRewardStatus().canClaim ? ' · 分享还能得降难度道具' : ''));
+    return;
+  }
+  if (a === 'supply-share') {
+    doShareReward('supply');
     return;
   }
   if (a === 'supply-pick-daily') {
@@ -8762,9 +8979,10 @@ function onSupplyAction(a, id) {
     if (!platform.canShowRewarded(config.ads)) { supplyToast('广告暂不可用'); return; }
     platform.showRewardedVideo(config.ads, function (watched, err) {
       if (!watched) {
-        supplyToast(err ? platform.adFailMessage(err) : '看完广告才能解锁道具');
+        adFailRetry(err, '看广告', 'supply-ad', '看完广告才能解锁道具');
         return;
       }
+      supplyAdFailed = false;
       supplyPick = 'ad';
     });
     return;
@@ -8777,7 +8995,7 @@ function onSupplyAction(a, id) {
     saveRecord();
     supplyPick = null;
     var meta = (config.items && config.items.meta && config.items.meta[id]) || {};
-    supplyToast('获得「' + (meta.name || '道具') + '」· 卡关时可用来降难度');
+    supplyToast('获得「' + (meta.name || '道具') + '」· 失败重启时可用它降难度');
     return;
   }
   if (a === 'item-use') {
@@ -8867,10 +9085,16 @@ function confirmArchiveWall() {
   var pageSize = render.albumPageSize(park.field);
   var lastPage = Math.max(0, Math.ceil((park.walls.length || 1) / pageSize) - 1);
   refreshWall(-2, lastPage);
-  skinTip = {
-    text: replacing ? '收藏册满了，最早一张已替换' : '已收进收藏册，再拼要再领贴纸',
-    born: Date.now(),
-    duration: 1800
+  var wallShare = shareRewardLabel();
+  modal = {
+    title: '拼好啦！', accent: config.theme.star,
+    lines: [
+      replacing ? '收藏册满了，最早一张已替换' : '已收进收藏册，共 ' + park.walls.length + ' 幅',
+      wallShare ? '分享给好友，还能领降难度道具' : '继续拼下一幅吧'
+    ],
+    share: wallShare ? { label: wallShare, shortLabel: '分享得道具', action: 'share-reward', source: 'wall' } : null,
+    primary: { label: '继续', action: 'wall-archive-done' },
+    secondary: null
   };
 }
 
@@ -8969,6 +9193,7 @@ function colorOf(id) {
 }
 
 function startEndless() {
+  platform.preloadRewarded();
   rollBubbleStyle();
   endlessGame = logic.createGame(config, playField(), Math.random, Date.now(), { speed: 1, mainColor: null });
   particles = []; ripples = []; flashes = []; combos = [];
@@ -9086,6 +9311,8 @@ function stuckTip(rule) {
 }
 
 function onStageWon() {
+  // 先记下本关连续失败次数，再清零：连栽好几次终于过关时给逆袭分享引导
+  var comebackFails = failStreak;
   failStreak = 0; failStageLevel = 0;
   record.cleared++;
   var stage = stageState.stage;
@@ -9130,8 +9357,10 @@ function onStageWon() {
   var offerDouble = !rankUp.up && !rebirthTrigger && platform.canShowRewarded(config.ads)
     && logic.shouldOfferDouble(record, newCleared, config, Math.random);
   if (offerDouble) record.lastDoubleOffer = newCleared;
-  // 分层触发：普通关自动进下一关＋顶部轻提示；关键节点才弹窗打断
-  var keyMoment = finale || firstEndless || !!kind || rankUp.up || offerDouble || rebirthTrigger;
+  // 分层触发：普通关自动进下一关＋顶部轻提示；关键节点与「连败逆袭」才弹窗打断
+  var comebackGoal = (config.share && config.share.comebackFails) || 3;
+  var comeback = comebackFails >= comebackGoal;
+  var keyMoment = finale || firstEndless || !!kind || rankUp.up || offerDouble || rebirthTrigger || comeback;
   var nextModal = null;
   if (keyMoment) {
     if (finale) {
@@ -9163,6 +9392,14 @@ function onStageWon() {
         primary: { label: '继续', action: kind ? 'park' : 'next' },
         secondary: null
       };
+    } else if (comeback) {
+      nextModal = {
+        title: '终于过了！', accent: config.theme.star,
+        lines: ['连着失败 ' + comebackFails + ' 次，这关还是被你捏下来了',
+          '分享给好友领降难度道具，下次卡关不慌'],
+        primary: { label: kind ? '进入乐园' : '下一关', action: kind ? 'park' : 'next' },
+        secondary: null
+      };
     } else {
       var starStr = '';
       for (var si = 0; si < 3; si++) starStr += (si < starRes.stars ? '★' : '☆');
@@ -9174,6 +9411,14 @@ function onStageWon() {
       };
     }
     if (offerDouble) nextModal.extra = { label: '看广告 积分翻倍', action: 'double-score' };
+    // 分享引导只在关键节点/连败逆袭通关时出现，普通关不打断
+    var clrShare = shareRewardLabel();
+    if (clrShare && (comeback || keyMoment)) {
+      nextModal.share = {
+        label: clrShare, shortLabel: '分享得道具', action: 'share-reward',
+        source: comeback ? 'comeback' : 'clear', fails: comebackFails
+      };
+    }
   }
   var skinName = '';
   if (newCleared <= (config.themes || []).length && config.themes[newCleared - 1]) {
@@ -9203,6 +9448,7 @@ function onStageFailed() {
     else { failStageLevel = stage.level; failStreak = 1; }
   }
   var now = Date.now();
+  platform.preloadRewarded();
   var canRevive = platform.canOfferRevive(config.ads) && stageState && !stageState.revived;
   var itemSt = logic.itemStatus(record, config, now);
   var failGoal = Math.max(2, Number(config.items && config.items.failUnlock) || 5);
@@ -9243,11 +9489,7 @@ function reviveCurrentStage() {
   platform.showRewardedVideo(config.ads, function (watched, err) {
     if (!watched) {
       onStageFailed();
-      skinTip = {
-        text: err ? platform.adFailMessage(err) : '看完广告才能复活',
-        born: Date.now(),
-        duration: 1800
-      };
+      adFailRetry(err, '看广告复活', 'revive', '看完广告才能复活');
       return;
     }
     if (!logic.reviveStage(stageState, Date.now(), config.ads && config.ads.reviveBonusMs)) {
@@ -9264,14 +9506,11 @@ function watchStickerAd() {
   if (!canOfferStickerAd()) return;
   platform.showRewardedVideo(config.ads, function (watched, err) {
     if (!watched) {
-      skinTip = {
-        text: err ? platform.adFailMessage(err) : '看完广告才能领泡泡贴纸',
-        born: Date.now(),
-        duration: 1800
-      };
+      adFailRetry(err, '看广告领贴纸', null, '看完广告才能领泡泡贴纸');
       return;
     }
     if (!park || park.kind !== 'wall') return;
+    supplyAdFailed = false;
     var n = Math.max(1, Math.round((config.ads && config.ads.stickerReward) || 3));
     if (!logic.markStickerAdClaimed(record, Date.now())) return;
     var grant = logic.grantStickers(record, n, config);
@@ -9305,7 +9544,16 @@ function onParkEnd() {
   };
 }
 
-function handleModalAction(action) {
+function handleModalAction(action, data) {
+  if (action === 'share-reward') {
+    doShareReward((data && data.source) || (modal && modal.share && modal.share.source) || 'menu',
+      { fails: (data && data.fails) || (modal && modal.share && modal.share.fails) });
+    return;
+  }
+  if (action === 'wall-archive-done') {
+    modal = null;
+    return;
+  }
   if (action === 'revive') {
     reviveCurrentStage();
     return;
@@ -9354,11 +9602,7 @@ function doubleStageScore() {
   if (stageDoubled || stageGain <= 0) return;
   platform.showRewardedVideo(config.ads, function (watched, err) {
     if (!watched) {
-      skinTip = {
-        text: err ? platform.adFailMessage(err) : '看完广告才能翻倍',
-        born: Date.now(),
-        duration: 1800
-      };
+      adFailRetry(err, '看广告 积分翻倍', 'double-score', '看完广告才能翻倍');
       return;
     }
     var rankUp = logic.addScore(record, stageGain, config);
@@ -9690,7 +9934,13 @@ function draw(now) {
       bonus: logic.dailyScoreBonus(record, config),
       canClaimItem: itSt.canClaim,
       canAd: itSt.canAd && platform.canShowRewarded(config.ads),
+      adRetry: supplyAdFailed,
       adOn: platform.canShowRewarded(config.ads),
+      shareOn: true,
+      canShare: shareRewardStatus().canClaim,
+      shareReward: shareRewardStatus().reward,
+      shareLimit: shareRewardStatus().limit,
+      shareLeft: shareRewardStatus().left,
       showHome: supplyFrom === 'play' || supplyFrom === 'endless',
       bag: itSt.bag,
       items: config.items
@@ -9742,7 +9992,8 @@ function draw(now) {
       });
       if (canOfferStickerAd()) {
         var adBtn = { x: sys.width / 2 - 96, y: btnY - 88, w: 192, h: 40 };
-        render.drawButton(ctx, theme, adBtn, '看广告领3张泡泡贴纸', 'primary');
+        render.drawButton(ctx, theme, adBtn,
+          supplyAdFailed ? '重试看广告领贴纸' : '看广告领3张泡泡贴纸', 'primary');
         buttons.push({ rect: adBtn, action: 'wall-ad' });
       }
       // 尺寸分级：清空/返回小胶囊、收藏主操作、收藏册占剩余宽度做页面入口
@@ -9918,7 +10169,7 @@ function onTap(x, y) {
   if (modal) {
     for (var m = 0; m < buttons.length; m++) {
       if (hit(buttons[m].rect, x, y)) {
-        handleModalAction(buttons[m].action);
+        handleModalAction(buttons[m].action, buttons[m]);
         return;
       }
     }
@@ -10392,15 +10643,68 @@ function resize() {
   }
 }
 
-function sharePayload() {
+/** 分享文案：带情绪、有挑战钩子，勾起好友点进来的欲望 */
+function sharePayload(context, extra) {
+  var src = typeof context === 'string' ? context : 'menu';
   var cleared = record.cleared || 0;
-  var title = cleared > 0
-    ? ('我通关了第' + cleared + '关，你能过几关？')
-    : (config.share.freshTitle || config.share.title);
-  return { title: title, query: 'from=game&cleared=' + cleared };
+  var title;
+  if (src === 'comeback') {
+    var fails = (extra && extra.fails) || (config.share && config.share.comebackFails) || 3;
+    title = '连栽 ' + fails + ' 次终于捏爆第 ' + cleared + ' 关！这关太上头，敢来试试吗？';
+  } else if (src === 'clear') {
+    title = '第 ' + cleared + ' 关我过了！越捏越停不下来，你能撑到第几关？';
+  } else if (src === 'wall') {
+    title = '我拼出了一幅泡泡画！手残也能捏出这个，来比比谁拼得更好？';
+  } else if (src === 'supply') {
+    title = '卡关别硬撑！领个降难度道具再战，这泡泡解压到停不下来～';
+  } else {
+    title = cleared > 0
+      ? ('已闯到第 ' + cleared + ' 关，捏一下就上瘾！敢来挑战吗？')
+      : (config.share.freshTitle || config.share.title);
+  }
+  return { title: title, query: 'from=game&cleared=' + cleared + '&src=' + src };
+}
+
+function shareRewardStatus() {
+  return logic.shareRewardStatus(record, config, Date.now());
+}
+
+function shareRewardLabel() {
+  var st = shareRewardStatus();
+  return st.canClaim ? ('分享得 ' + st.reward + ' 个降难度道具') : '';
+}
+
+/** 分享得道具（非贴纸）：主动拉起转发面板后发 1 个降难度道具，每日按 config.share.dailyLimit 限次 */
+function doShareReward(source, extra) {
+  var st = shareRewardStatus();
+  if (!st.canClaim) {
+    supplyToast('今日分享奖励已领完，明天再来');
+    return false;
+  }
+  platform.share(sharePayload(source, extra));
+  var res = logic.claimShareReward(record, config, Date.now());
+  if (!res) return false;
+  saveRecord();
+  var meta = (config.items && config.items.meta && config.items.meta[res.item]) || {};
+  skinTip = {
+    text: '分享成功 · 获得「' + (meta.name || '道具') + '」· 失败重启可降难度' +
+      (res.left > 0 ? ' · 今日还可领 ' + res.left + ' 次' : ''),
+    born: Date.now(),
+    duration: 2400
+  };
+  if (modal && modal.share) {
+    modal.share = shareRewardStatus().canClaim
+      ? {
+        label: shareRewardLabel(), shortLabel: '分享得道具', action: 'share-reward',
+        source: source, fails: extra && extra.fails
+      }
+      : null;
+  }
+  return true;
 }
 
 platform.initAds(config.ads);
+platform.onShow(function () { platform.preloadRewarded(); });
 platform.onPointer({ start: onPointerStart, move: onPointerMove, end: onPointerEnd });
 platform.showShareMenu();
 platform.onShareAppMessage(sharePayload);
@@ -10460,6 +10764,7 @@ module.exports = {
   pointerUp: onPointerEnd,
   startEndless: startEndless,
   getSharePayload: sharePayload,
+  getShareRewardStatus: shareRewardStatus,
   step: function (now, dt) { update(now, dt === undefined ? 16 : dt); draw(now); }
 };
 

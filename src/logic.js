@@ -428,6 +428,7 @@ function createRecord() {
     seasonMonth: '', clearedMonth: '', monthBadges: 0, updatedAt: 0,
     stars: {}, rebirth: 0,
     itemDate: '', itemClaimDate: '', itemAdDate: '', emergencyDate: '', stickerAdDate: '',
+    shareRewardDate: '', shareRewardCount: 0,
     emergencyGiven: false, items: { time: 0, ease: 0, hint: 0 }
   };
 }
@@ -610,6 +611,37 @@ function claimAdItem(record, id, config, now) {
   if (!giveItem(record, id, config)) return false;
   record.itemAdDate = dayKey(now);
   return true;
+}
+
+/** 分享得道具：按自然日限制次数，通关逆袭/拼好图鉴/今日补给共用同一额度 */
+function shareRewardStatus(record, config, now) {
+  var cfg = (config && config.share) || {};
+  var limit = Math.max(0, Math.floor(Number(cfg.dailyLimit) || 3));
+  var reward = Math.max(1, Math.floor(Number(cfg.itemReward) || 1));
+  var today = dayKey(now);
+  var used = (record && record.shareRewardDate === today)
+    ? Math.max(0, Math.floor(Number(record.shareRewardCount) || 0)) : 0;
+  return {
+    reward: reward, limit: limit, used: used,
+    left: Math.max(0, limit - used), canClaim: used < limit
+  };
+}
+
+/** 领取一次分享道具奖励（降难度道具，隔天背包清空）；返回 { item, reward, left }，次数用完返回 null */
+function claimShareReward(record, config, now, id) {
+  var st = shareRewardStatus(record, config, now);
+  if (!record || !st.canClaim) return null;
+  itemStatus(record, config, now); // 跨天先清空昨日道具背包
+  var ids = itemIds(config);
+  var pick = id || ids[Math.floor(Math.random() * ids.length)];
+  if (!giveItem(record, pick, config)) return null;
+  var today = dayKey(now);
+  if (record.shareRewardDate !== today) {
+    record.shareRewardDate = today;
+    record.shareRewardCount = 0;
+  }
+  record.shareRewardCount = (record.shareRewardCount || 0) + 1;
+  return { item: pick, reward: st.reward, left: Math.max(0, st.left - 1) };
 }
 
 /** 首次卡关 5 次直接送应急道具；之后只引导主动领取，返回赠送的道具 id 或 null */
@@ -825,6 +857,8 @@ function normalizeRecord(raw) {
     itemAdDate: validDayKey(r.itemAdDate),
     emergencyDate: validDayKey(r.emergencyDate),
     stickerAdDate: validDayKey(r.stickerAdDate),
+    shareRewardDate: validDayKey(r.shareRewardDate),
+    shareRewardCount: Math.max(0, Math.floor(Number(r.shareRewardCount) || 0)),
     emergencyGiven: !!r.emergencyGiven,
     items: normalizeItemBag(r.items),
     updatedAt: Math.max(0, Number(r.updatedAt) || 0)
@@ -1964,6 +1998,8 @@ module.exports = {
   giveItem: giveItem,
   claimDailyItem: claimDailyItem,
   claimAdItem: claimAdItem,
+  shareRewardStatus: shareRewardStatus,
+  claimShareReward: claimShareReward,
   grantEmergencyItem: grantEmergencyItem,
   applyItemToStage: applyItemToStage,
   homeStatus: homeStatus,

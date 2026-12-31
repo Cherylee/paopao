@@ -207,6 +207,27 @@ sizes.forEach(function (sz) {
   assert.strictEqual(wonBtns[0].rect.y, wonBtns[1].rect.y, '通关弹窗两个按钮同一行');
   assert.strictEqual(wonBtns[0].rect.w, wonBtns[1].rect.w, '通关弹窗两个按钮等宽');
   assert.ok(wonBtns[0].rect.x + wonBtns[0].rect.w <= wonBtns[1].rect.x, '通关弹窗两个按钮不重叠');
+  var pairShareBtns = render.drawModal(ctx, w, h, theme, {
+    title: '终于过了！', lines: ['连着失败 3 次，这关还是被你捏下来了'],
+    share: { label: '分享得 1 个降难度道具', shortLabel: '分享得道具', action: 'share-reward', source: 'comeback', fails: 3 },
+    primary: { label: '下一关', action: 'next' }, secondary: null
+  }, 1000);
+  assert.deepStrictEqual(pairShareBtns.map(function (b) { return b.action; }),
+    ['share-reward', 'next'], '逆袭弹窗分享与下一关并排 ' + w);
+  assert.strictEqual(pairShareBtns[0].rect.y, pairShareBtns[1].rect.y, '分享与下一关同一行 ' + w);
+  assert.strictEqual(pairShareBtns[0].rect.w, pairShareBtns[1].rect.w, '分享与下一关等宽 ' + w);
+  assert.ok(pairShareBtns[0].rect.x + pairShareBtns[0].rect.w <= pairShareBtns[1].rect.x, '分享与下一关不重叠 ' + w);
+  var shareBtns = render.drawModal(ctx, w, h, theme, {
+    title: '第 6 关通关！', lines: ['积分 +10', '下一关走顺序'],
+    share: { label: '分享得 1 个降难度道具', shortLabel: '分享得道具', action: 'share-reward', source: 'comeback', fails: 3 },
+    extra: { label: '看广告 积分翻倍', action: 'double-score' },
+    primary: { label: '下一关', action: 'next' }, secondary: null
+  }, 1000);
+  assert.deepStrictEqual(shareBtns.map(function (b) { return b.action; }),
+    ['double-score', 'share-reward', 'next'], '通关弹窗带分享、翻倍与下一关 ' + w);
+  assert.ok(shareBtns[0].rect.y + shareBtns[0].rect.h <= shareBtns[1].rect.y, '翻倍行在分享并排行上方 ' + w);
+  assert.strictEqual(shareBtns[1].rect.y, shareBtns[2].rect.y, '分享与下一关在翻倍行下方并排 ' + w);
+  assert.ok(shareBtns[1].rect.x + shareBtns[1].rect.w <= shareBtns[2].rect.x, '分享与下一关不重叠 ' + w);
   ok('通关/失败弹窗 ' + w + 'x' + h);
 
   render.drawStages(ctx, w, h, theme, {
@@ -280,12 +301,15 @@ sizes.forEach(function (sz) {
   // 今日补给弹窗：领贴纸 / 三选一道具 / 广告入口 / 道具使用
   var sup = render.drawSupply(ctx, w, h, theme, {
     pick: null, canClaimSticker: true, reward: 3, bonus: 3,
-    canClaimItem: true, canAd: true, adOn: true,
+    canClaimItem: true, canAd: true, adOn: true, adRetry: true,
+    shareOn: true, canShare: true, shareReward: 1, shareLimit: 3, shareLeft: 2,
     bag: { time: 1, ease: 0, hint: 0 }, items: config.items
   }, 20, 0, null);
   assert.ok(sup.buttons.some(function (b) { return b.action === 'supply-sticker'; }), '补给有领贴纸 ' + w);
   assert.ok(sup.buttons.some(function (b) { return b.action === 'supply-pick-daily'; }), '补给有领每日道具 ' + w);
   assert.ok(sup.buttons.some(function (b) { return b.action === 'supply-ad'; }), '补给有广告入口 ' + w);
+  assert.ok(sup.buttons.some(function (b) { return b.action === 'supply-share'; }), '补给第四行有分享得道具入口 ' + w);
+  assert.ok(sup.panelRect.y + sup.panelRect.h <= h, '四行补给面板不越界 ' + w + 'x' + h);
   var supPick = render.drawSupply(ctx, w, h, theme, {
     pick: 'daily', canClaimItem: true, adOn: true,
     bag: { time: 0, ease: 0, hint: 0 }, items: config.items

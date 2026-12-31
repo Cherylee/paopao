@@ -45,7 +45,7 @@ global.window = {
 global.document = { getElementById: function () { return canvas; } };
 global.requestAnimationFrame = function () {};
 
-// 集成测试验证排行榜全链路：临时打开排行榜开关（线上默认按单机审核口径关闭）
+// 集成测试验证排行榜全链路：临时打开排行榜开关（线上默认关闭全部排行榜入口）
 config.leaderboard.enabled = true;
 config.leaderboard.national.enabled = true;
 config.leaderboard.endless.enabled = true;
@@ -96,6 +96,14 @@ tapButton('supply-sticker');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getRecord().stickers, 3, '在补给弹窗领取今日贴纸');
 assert.ok(!game.getButtons().some(function (b) { return b.action === 'supply-sticker'; }), '领过后当天不能再领');
+assert.ok(game.getButtons().some(function (b) { return b.action === 'supply-share'; }), '今日补给第四行有分享得道具入口');
+var itemsBeforeShare = game.getItems().total;
+tapButton('supply-share');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getRecord().stickers, 3, '分享不发贴纸，不解锁壁纸');
+assert.strictEqual(game.getItems().total, itemsBeforeShare + 1, '领贴纸后分享得 1 个降难度道具');
+assert.strictEqual(game.getShareRewardStatus().left, 2, '分享次数按日扣减');
+assert.ok(game.getSkinTip().text.indexOf('失败重启可降难度') >= 0, '奖励提示说明失败重启可降难度');
 tapButton('supply-close');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getScreen(), 'home', '关闭补给回首页');
@@ -165,8 +173,18 @@ assert.strictEqual(modal.title, '第 1 关通关！', '通关弹窗标题带关�
 assert.ok(modal.lines[0].indexOf('积分 +') >= 0, '通关弹窗第一行是积分');
 assert.ok(modal.lines[1] && modal.lines[1].length > 0, '通关弹窗带下一局钩子');
 assert.ok(modal.extra && modal.extra.action === 'double-score', '通关弹窗有积分翻倍入口');
+assert.ok(modal.share && modal.share.action === 'share-reward', '通关弹窗有分享得道具引导');
+assert.ok(modal.share.label.indexOf('降难度道具') >= 0, '分享按钮写明得降难度道具');
+var shareItemsBefore = game.getItems().total;
+var shareStickersBefore = game.getRecord().stickers;
+tapModal('share-reward');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getRecord().stickers, shareStickersBefore, '通关分享不发贴纸');
+assert.strictEqual(game.getItems().total, shareItemsBefore + 1, '通关分享得 1 个降难度道具');
+assert.strictEqual(game.getShareRewardStatus().left, 1, '当日分享额度剩 1 次');
 assert.strictEqual(game.getRecord().cleared, cleared0 + 1, '通关数+1');
-assert.strictEqual(game.getSharePayload().title, '我通关了第' + game.getRecord().cleared + '关，你能过几关？', '通关后分享文案带当前关数');
+assert.ok(game.getSharePayload('clear').title.indexOf('第 ' + game.getRecord().cleared + ' 关') >= 0, '通关分享文案带当前关数');
+assert.ok(game.getSharePayload('clear').title.indexOf('你能撑到第几关') >= 0, '通关分享文案有挑战钩子');
 
 // 点"下一关"进第2关
 tapModal('next');
@@ -209,7 +227,7 @@ assert.ok(fmodal && fmodal.title === '差一点！', '限时到判失败弹窗')
 assert.ok(config.ads.enabled && config.ads.rewardedReviveId, '已填入激励视频广告位');
 assert.ok(fmodal.extra && fmodal.extra.action === 'revive', '失败弹窗出现看广告复活');
 assert.ok(fmodal.secondary && fmodal.secondary.action === 'retry', '失败弹窗提供重试本关');
-assert.ok(!fmodal.primary, '失败弹窗不出现额外主按钮');
+assert.ok(fmodal.primary && fmodal.primary.action === 'itemuse', '分享得道具后失败弹窗出现「用道具降难度」');
 tapModal('revive');
 clock += 20; game.step(clock, 16);
 assert.ok(!game.getModal(), '看完广告后关闭失败弹窗');
@@ -237,7 +255,7 @@ fmodal = game.getModal();
 assert.ok(fmodal && fmodal.title === '差一点！', '再次失败弹窗');
 var stageBtn = game.getButtons().filter(function (b) { return b.action === 'stages'; })[0];
 assert.ok(!stageBtn, '失败弹窗期间 HUD 关卡入口不可点击');
-assert.deepStrictEqual(game.getButtons().map(function (b) { return b.action; }), ['retry', 'revive'], '只有弹窗按钮可点');
+assert.deepStrictEqual(game.getButtons().map(function (b) { return b.action; }), ['revive', 'retry', 'itemuse'], '只有弹窗按钮可点（含道具降难度）');
 tapModal('retry');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getStageState().status, 'playing', '重试后恢复可玩');
@@ -366,6 +384,15 @@ tapButton('wall-archive');
 clock += 20; game.step(clock, 16);
 tapModal('wall-archive-confirm');
 clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getModal().title, '拼好啦！', '拼好图鉴弹分享得道具引导');
+var shareBeforeItems = game.getItems().total;
+var shareBeforeStickers = game.getRecord().stickers;
+tapModal('share-reward');
+clock += 20; game.step(clock, 16);
+assert.strictEqual(game.getRecord().stickers, shareBeforeStickers, '拼好图鉴分享不发贴纸');
+assert.strictEqual(game.getItems().total, shareBeforeItems + 1, '拼好图鉴分享得 1 个降难度道具');
+game.getRecord().shareRewardCount = 0;
+tapModal('wall-archive-done');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(game.getPark().selectedShape, parkLogic.SHAPES.length - 1, '收藏后仍保持自由图鉴选中');
 assert.strictEqual(game.getPark().stickers, 0, '收藏不返还贴纸，贴纸已用在作品里');
@@ -436,6 +463,7 @@ tapButton('wall-archive');
 clock += 20; game.step(clock, 16);
 tapModal('wall-archive-confirm');
 clock += 20; game.step(clock, 16);
+tapModal('wall-archive-done');
 clock += 20; game.step(clock, 16);
 assert.strictEqual(parkLogic.wallEntryName(game.getPark().walls[game.getPark().walls.length - 1]), '小星星月', '收藏作品保留自定义名称');
 delete window.prompt;
@@ -560,6 +588,8 @@ assert.strictEqual(game.getPark().placed.length, 1, '取消后画板仍可继续
 tapButton('wall-archive');
 seasonClock += 20; game.step(seasonClock, 16);
 tapModal('wall-archive-confirm');
+seasonClock += 20; game.step(seasonClock, 16);
+tapModal('wall-archive-done');
 seasonClock += 20; game.step(seasonClock, 16);
 assert.strictEqual(game.getPark().walls.length, wallCount + 1, '确认后收藏成功');
 assert.ok(game.getButtons().some(function (b) { return b.action === 'wall-manage'; }), '收藏册新增管理按钮');
@@ -838,5 +868,52 @@ var idleBase = game.getHomeWiggleAt();
 seasonClock += 5000; game.step(seasonClock, 16);
 assert.strictEqual(game.getHomeWiggleAt(), idleBase, '用户近期有交互时不自动打扰');
 
+// 连败逆袭分享：同关连续失败达到阈值后通关，弹「终于过了」并给分享得道具引导
+config.share.dailyLimit = 3;
+config.share.comebackFails = 3;
+game.getRecord().shareRewardCount = 0;
+game.getRecord().shareRewardDate = '';
+game.getRecord().cleared = 0; // 换到第 1 关，目标色明确；先切一关强制清零历史连败计数
+game.startStage(2);
+game.startStage(game.getRecord().cleared);
+seasonClock += 20; game.step(seasonClock, 16);
+for (var cf = 0; cf < 3; cf++) {
+  assert.strictEqual(game.getFailStreak(), cf, '第 ' + cf + ' 次失败前连败计数');
+  seasonClock += game.getStageState().rule.timeLimit + 300;
+  game.step(seasonClock, 16);
+  assert.ok(game.getModal() && game.getModal().title === '差一点！', '连败第 ' + (cf + 1) + ' 次进入失败弹窗');
+  tapModal('retry');
+  seasonClock += 20; game.step(seasonClock, 16);
+}
+assert.strictEqual(game.getFailStreak(), 3, '连续失败 3 次');
+game.getStageState().rule.timeLimit += 60000; // 模拟点击耗时较长，避免脚本通关前再次超时
+var comebackTarget = game.getStageState().rule.mainColor || 'red';
+var comebackNeed = game.getStageState().stage.params.minPop || 1;
+var comebackTries = 0;
+while (!game.getModal() && comebackTries < 600) {
+  var cbPool = game.getGame().bubbles.filter(function (b) { return b.state === 'floating'; });
+  var cbHits = cbPool.filter(function (b) { return b.colorId === comebackTarget; });
+  if (cbHits.length >= comebackNeed) {
+    var cbHit = cbHits[0];
+    cbHit.x = 120; cbHit.y = 400; cbHit.baseX = 120; tap(120, 400);
+  } else if (cbPool.length) {
+    var cbOther = cbPool[0];
+    cbOther.x = 140; cbOther.y = 400; cbOther.baseX = 140; tap(140, 400);
+  }
+  seasonClock += config.bubble.popAnimDuration + 20; game.step(seasonClock, 16);
+  comebackTries++;
+}
+var cbModal = game.getModal();
+assert.ok(cbModal && cbModal.title === '终于过了！', '连败后通关弹「终于过了」逆袭引导');
+assert.ok(cbModal.share && cbModal.share.source === 'comeback' && cbModal.share.fails === 3, '逆袭弹窗带连败次数的分享入口');
+assert.ok(cbModal.share.label.indexOf('降难度道具') >= 0, '逆袭分享按钮写明得道具');
+var cbTitle = game.getSharePayload('comeback', { fails: 3 }).title;
+assert.ok(cbTitle.indexOf('连栽 3 次') >= 0 && cbTitle.indexOf('敢来试试吗') >= 0, '逆袭分享文案醒目有挑战钩子');
+var cbItems = game.getItems().total, cbStickers = game.getRecord().stickers;
+tapModal('share-reward');
+seasonClock += 20; game.step(seasonClock, 16);
+assert.strictEqual(game.getRecord().stickers, cbStickers, '逆袭分享不发贴纸');
+assert.strictEqual(game.getItems().total, cbItems + 1, '逆袭分享得 1 个降难度道具');
+
 Date.now = realNow;
-console.log('入口集成测试通过（闯关 → 通关弹窗 → 下一关 → 失败重试 → 关卡页 → 解压关 → 无尽模式 → 存档 → 月度赛季 → 泡泡排行榜开关 → 收藏确认与管理隐藏）');
+console.log('入口集成测试通过（闯关 → 通关弹窗 → 下一关 → 失败重试 → 关卡页 → 解压关 → 无尽模式 → 存档 → 月度赛季 → 泡泡排行榜开关 → 收藏确认与管理隐藏 → 连败逆袭分享）');

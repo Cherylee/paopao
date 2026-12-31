@@ -1459,8 +1459,47 @@ function drawModal(ctx, width, height, theme, data, now) {
   var panelW = width * 0.86;
   var lines = data.lines || [];
   var lineH = 23;
-  var triple = !!(data.extra && data.primary && data.secondary);
-  var panelH = 156 + lines.length * lineH + (triple ? 44 : 0);
+  var share = data.share ? {
+    label: data.share.label, shortLabel: data.share.shortLabel,
+    action: data.share.action, source: data.share.source, fails: data.share.fails, style: 'primary'
+  } : null;
+  var extra = data.extra ? {
+    label: data.extra.label, action: data.extra.action,
+    style: (data.extra && data.secondary && !data.primary) ? 'primary' : 'soft'
+  } : null;
+  var secondary = data.secondary ? {
+    label: data.secondary.label, action: data.secondary.action, style: 'ghost'
+  } : null;
+  var primary = data.primary ? {
+    label: data.primary.label, action: data.primary.action, style: 'primary'
+  } : null;
+  // 按钮行：分享与主按钮始终并排，广告翻倍等额外按钮单独占一行
+  var btnRows = [];
+  if (share && extra && primary && secondary) {
+    btnRows.push([share, extra], [secondary, primary]);
+  } else if (share && extra && primary) {
+    btnRows.push([extra], [share, primary]);
+  } else if (share && primary && secondary) {
+    btnRows.push([share, secondary], [primary]);
+  } else if (share && extra && secondary) {
+    btnRows.push([share, extra], [secondary]);
+  } else {
+    var flat = [];
+    if (share) flat.push(share);
+    if (extra && secondary && !primary) {
+      // 失败弹窗：左「重试本关」透白磨砂，右「看广告复活」实心
+      flat.push(secondary, extra);
+    } else {
+      if (extra) flat.push(extra);
+      if (secondary) flat.push(secondary);
+      if (primary) flat.push(primary);
+    }
+    if (flat.length) {
+      btnRows.push(flat.slice(0, 2));
+      if (flat.length > 2) btnRows.push(flat.slice(2));
+    }
+  }
+  var panelH = 156 + lines.length * lineH + (btnRows.length > 1 ? 44 : 0);
   var x = (width - panelW) / 2;
   var y = (height - panelH) / 2;
   var cx = width / 2;
@@ -1509,51 +1548,23 @@ function drawModal(ctx, width, height, theme, data, now) {
   var innerW = panelW - side * 2;
   var pairW = (innerW - gap) / 2;
   var leftX = x + side;
-  var rightX = leftX + pairW + gap;
-  var btnH = 44;
-
-  if (triple) {
-    // 三个按钮：广告入口单独一行淡主题色磨砂，主/次并排等宽
-    var eRect0 = { x: leftX, y: btnY - 52, w: innerW, h: 40 };
-    drawButton(ctx, theme, eRect0, data.extra.label, 'soft');
-    btns.push({ rect: eRect0, action: data.extra.action });
-    var sRect0 = { x: leftX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, sRect0, data.secondary.label, 'ghost');
-    btns.push({ rect: sRect0, action: data.secondary.action });
-    var pRect0 = { x: rightX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, pRect0, data.primary.label, 'primary');
-    btns.push({ rect: pRect0, action: data.primary.action });
-  } else if (data.extra && data.primary) {
-    // 通关弹窗：左广告入口淡磨砂，右主按钮渐变实心，并排等宽
-    var pairE = { x: leftX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, pairE, data.extra.label, 'soft');
-    btns.push({ rect: pairE, action: data.extra.action });
-    var pairP = { x: rightX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, pairP, data.primary.label, 'primary');
-    btns.push({ rect: pairP, action: data.primary.action });
-  } else if (data.extra && data.secondary) {
-    // 失败弹窗：左「重试本关」透白磨砂，右「看广告复活」实心，并排等宽
-    var pairS = { x: leftX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, pairS, data.secondary.label, 'ghost');
-    btns.push({ rect: pairS, action: data.secondary.action });
-    var pairEV = { x: rightX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, pairEV, data.extra.label, 'primary');
-    btns.push({ rect: pairEV, action: data.extra.action });
-  } else if (data.primary && data.secondary) {
-    var sRect = { x: leftX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, sRect, data.secondary.label, 'ghost');
-    btns.push({ rect: sRect, action: data.secondary.action });
-    var pRect = { x: rightX, y: btnY, w: pairW, h: btnH };
-    drawButton(ctx, theme, pRect, data.primary.label, 'primary');
-    btns.push({ rect: pRect, action: data.primary.action });
-  } else {
-    var only = data.extra || data.secondary || data.primary;
-    if (only) {
-      var bRect = { x: leftX, y: btnY, w: innerW, h: btnH };
-      drawButton(ctx, theme, bRect, only.label, 'primary');
-      btns.push({ rect: bRect, action: only.action });
+  var rowStartY = btnY - (btnRows.length - 1) * 52;
+  btnRows.forEach(function (row, ri) {
+    var ry = rowStartY + ri * 52;
+    var rh = (btnRows.length > 1 && ri < btnRows.length - 1) ? 40 : 44;
+    if (row.length === 1) {
+      var one = row[0];
+      var bRect = { x: leftX, y: ry, w: innerW, h: rh };
+      drawButton(ctx, theme, bRect, one.label, one.style);
+      btns.push({ rect: bRect, action: one.action, source: one.source, fails: one.fails });
+      return;
     }
-  }
+    row.forEach(function (item, ii) {
+      var b = { x: leftX + ii * (pairW + gap), y: ry, w: pairW, h: rh };
+      drawButton(ctx, theme, b, item.shortLabel || item.label, item.style);
+      btns.push({ rect: b, action: item.action, source: item.source, fails: item.fails });
+    });
+  });
 
   ctx.restore();
   return btns;
@@ -3489,8 +3500,9 @@ function drawSupply(ctx, width, height, theme, info, safeTop, safeBottom, menuBu
 
   var panelW = Math.min(width * 0.92, 400);
   var minTop = overlayTop(safeTop, menuButton);
-  var rows = d.adOn ? 3 : 2;
-  var panelH = pick ? 348 : (154 + rows * 64 + (rows === 2 ? 8 : 0));
+  var rows = (d.adOn ? 3 : 2) + (d.shareOn ? 1 : 0);
+  var rowH = rows >= 4 ? 58 : 64;
+  var panelH = pick ? 348 : (154 + rows * rowH + (rows === 2 ? 8 : 0));
   panelH = Math.min(panelH, height - minTop - (safeBottom || 0) - 12);
   var x = (width - panelW) / 2;
   var y = Math.max(minTop, (height - panelH) / 2 - 4);
@@ -3544,27 +3556,38 @@ function drawSupply(ctx, width, height, theme, info, safeTop, safeBottom, menuBu
         title: '看广告解锁 1 个道具',
         sub: '每日限 1 次 · 看完三选一',
         action: 'supply-ad', enabled: !!d.canAd,
-        label: d.canAd ? '看广告' : '今日已看'
+        label: d.canAd ? (d.adRetry ? '重试' : '看广告') : '今日已看'
+      });
+    }
+    if (d.shareOn) {
+      list.push({
+        title: '分享得 ' + (d.shareReward || 1) + ' 个降难度道具',
+        sub: '失败重启可降难度 · 今日剩 ' + (d.shareLeft || 0) + ' 次',
+        action: 'supply-share', enabled: !!d.canShare,
+        label: d.canShare ? '分享领取' : '已领完'
       });
     }
     for (var i = 0; i < list.length; i++) {
       var item = list[i];
-      var ry = y + 66 + i * 64;
+      var ry = y + 66 + i * rowH;
       ctx.fillStyle = item.enabled ? 'rgba(120,150,180,0.09)' : 'rgba(140,155,175,0.05)';
       roundRect(ctx, rowX, ry, rowW, 56, 14);
       ctx.fill();
       ctx.textAlign = 'left';
       ctx.fillStyle = item.enabled ? theme.text : muted;
-      ctx.font = '700 13px sans-serif';
-      ctx.fillText(item.title, rowX + 14, ry + 19);
+      var textMaxW = Math.max(40, rowW - 84 - 20);
+      var tFit = fitText(ctx, item.title, textMaxW, 13, 10, '700');
+      ctx.font = '700 ' + tFit.size + 'px sans-serif';
+      ctx.fillText(tFit.text, rowX + 14, ry + 19);
       ctx.fillStyle = muted;
-      ctx.font = '500 10.5px sans-serif';
-      ctx.fillText(item.sub, rowX + 14, ry + 38);
+      var sFit = fitText(ctx, item.sub, textMaxW, 10.5, 8.5, '500');
+      ctx.font = '500 ' + sFit.size + 'px sans-serif';
+      ctx.fillText(sFit.text, rowX + 14, ry + 38);
       var btnRect = { x: rowX + rowW - 84, y: ry + 12, w: 72, h: 32 };
       drawButton(ctx, theme, btnRect, item.label, item.enabled ? 'primary' : 'soft');
       if (item.enabled) buttons.push({ rect: btnRect, action: item.action });
     }
-    var bagY = y + 66 + list.length * 64 + 6;
+    var bagY = y + 66 + list.length * rowH + 6;
     var bagText = '我的道具：' + ids.map(function (id) {
       return (metas[id] ? metas[id].name : id) + ' ×' + (bag[id] || 0);
     }).join(' · ');

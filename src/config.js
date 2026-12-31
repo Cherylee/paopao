@@ -389,8 +389,13 @@ module.exports = {
   },
 
   share: {
-    title: '捏泡泡砰砰闯关，25关玩法各不同，来比比谁通关更多！',
-    freshTitle: '来捏泡泡砰砰闯关，你能过几关？'
+    title: '这关我卡了好几次才捏爆！超解压的泡泡小游戏，敢来试试吗？',
+    freshTitle: '捏泡泡根本停不下来！这关你能过几关？',
+    // 分享得道具（不是贴纸）：通关逆袭、拼好图鉴、今日补给引导，每日最多 3 次
+    itemReward: 1,
+    dailyLimit: 3,
+    // 同关连续失败达到此次数后通关，弹出「终于过了」逆袭分享引导
+    comebackFails: 3
   },
 
   /**
@@ -416,12 +421,12 @@ module.exports = {
    * 权限均设为「所有用户可读，仅创建者可写」，否则自动降级为只显示自己分数的提示，不影响好友榜。
    */
   leaderboard: {
-    // 全部排行榜开启：首页「泡泡排行榜」、无尽榜悬浮球、图鉴榜悬浮球
-    key: 'score', dir: 'openDataContext', enabled: true,
-    national: { enabled: true, collection: 'global_rank', limit: 30 },
-    endless: { enabled: true, collection: 'endless_rank', limit: 30 },
-    // 图鉴排行榜：按收藏图鉴数量排名，入口是泡泡图鉴界面的侧边悬浮球
-    album: { enabled: true, collection: 'album_rank', limit: 30 }
+    // 先关闭全部排行榜入口：首页「泡泡排行榜」、无尽统计条「无尽榜」、图鉴信息条「图鉴榜」一并隐藏；
+    // 需要重新开放时把总开关与对应子开关改回 true 即可，入口与云端上报链路都保留
+    key: 'score', dir: 'openDataContext', enabled: false,
+    national: { enabled: false, collection: 'global_rank', limit: 30 },
+    endless: { enabled: false, collection: 'endless_rank', limit: 30 },
+    album: { enabled: false, collection: 'album_rank', limit: 30 }
   },
 
   /**

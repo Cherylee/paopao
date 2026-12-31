@@ -219,6 +219,16 @@ function onHide(handler) {
   }
 }
 
+/** 回到前台：用来补拉激励视频缓存，避免切回来点广告时空白 */
+function onShow(handler) {
+  if (isWx && wx.onShow) wx.onShow(handler);
+  else if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) handler();
+    });
+  }
+}
+
 /** 轻震动反馈 */
 function vibrateShort() {
   if (isWx && wx.vibrateShort) wx.vibrateShort({ type: 'light' });
@@ -499,6 +509,11 @@ function playCombo(count) { audio.playCombo(count); }
 var rewardedAd = null;
 var rewardedClose = null;
 var rewardedError = null;
+var rewardedReady = false;      // onLoad 已就绪：直接 show()，不再多一次 load() 往返
+var rewardedLoading = false;    // 单飞预加载，避免并发 load() 触发 1004
+var rewardedBusy = false;       // 正在展示，防止连点重复拉起
+var rewardedTimer = null;
+var rewardedRetryCount = 0;
 
 function adsConfigured(ads) {
   return !!(ads && ads.enabled && ads.rewardedReviveId);
@@ -531,31 +546,105 @@ function canOfferRevive(ads) {
   return canShowRewarded(ads);
 }
 
+function clearRewardedTimer() {
+  if (rewardedTimer !== null && typeof clearTimeout === 'function') clearTimeout(rewardedTimer);
+  rewardedTimer = null;
+}
+
+/** 失败后退避重试，避免频繁 load() 反而把 1004 放大 */
+function scheduleRewarded(delayMs) {
+  if (rewardedTimer !== null) return;
+  if (typeof setTimeout !== 'function') return;
+  rewardedTimer = setTimeout(function () {
+    rewardedTimer = null;
+    preloadRewarded(0);
+  }, delayMs);
+}
+
+function rewardedRetryDelay(err) {
+  var code = adErrorCode(err || rewardedError);
+  var base = code === 1004 ? 6000 : 3000;
+  return Math.min(30000, base * Math.pow(1.5, Math.min(4, rewardedRetryCount)));
+}
+
+/**
+ * 预热激励视频：启动、回到前台、进入关卡/补给/图鉴、广告关闭后都会调用。
+ * 已就绪或正在加载时直接跳过，保证入口一点即播，减少「点了没弹出」。
+ */
+function preloadRewarded(delayMs) {
+  if (!isWx || !rewardedAd || typeof rewardedAd.load !== 'function') return;
+  if (rewardedBusy || rewardedReady || rewardedLoading) return;
+  if (delayMs > 0) { scheduleRewarded(delayMs); return; }
+  clearRewardedTimer();
+  rewardedLoading = true;
+  try {
+    var p = rewardedAd.load();
+    if (p && typeof p.then === 'function') {
+      p.then(function () {
+        rewardedLoading = false;
+        rewardedReady = true;
+        rewardedError = null;
+        rewardedRetryCount = 0;
+      }, function (err) {
+        rewardedLoading = false;
+        rewardedReady = false;
+        rewardedError = err || rewardedError || { errMsg: 'ad load failed' };
+        rewardedRetryCount++;
+        scheduleRewarded(rewardedRetryDelay());
+      });
+    } else {
+      // 老版本基础库 load() 不返回 Promise，靠 onLoad / onError 更新状态
+      rewardedLoading = false;
+    }
+  } catch (err) {
+    rewardedLoading = false;
+    rewardedError = err || rewardedError;
+    rewardedRetryCount++;
+    scheduleRewarded(rewardedRetryDelay());
+  }
+}
+
 function initAds(ads) {
+  clearRewardedTimer();
   rewardedAd = null;
   rewardedClose = null;
   rewardedError = null;
+  rewardedReady = false;
+  rewardedLoading = false;
+  rewardedBusy = false;
+  rewardedRetryCount = 0;
   if (!isWx || !adsConfigured(ads) || typeof wx.createRewardedVideoAd !== 'function') return;
   try {
     rewardedAd = wx.createRewardedVideoAd({ adUnitId: ads.rewardedReviveId });
     rewardedAd.onLoad(function () {
+      rewardedLoading = false;
+      rewardedReady = true;
       rewardedError = null;
+      rewardedRetryCount = 0;
+      clearRewardedTimer();
     });
     rewardedAd.onError(function (err) {
+      rewardedLoading = false;
+      rewardedReady = false;
       rewardedError = err || { errMsg: 'ad error' };
+      if (!rewardedBusy) {
+        rewardedRetryCount++;
+        scheduleRewarded(rewardedRetryDelay());
+      }
     });
     rewardedAd.onClose(function (res) {
       var watched = !res || res.isEnded;
       var cb = rewardedClose;
       rewardedClose = null;
+      rewardedBusy = false;
+      rewardedReady = false;
       if (cb) cb(!!watched);
+      // 关闭后马上补拉下一条，连续看广告不用等
+      preloadRewarded(400);
     });
-    if (typeof rewardedAd.load === 'function') {
-      rewardedAd.load().catch(function (err) {
-        rewardedError = err || rewardedError;
-      });
-    }
+    preloadRewarded(0);
   } catch (e) {
+    clearRewardedTimer();
     rewardedAd = null;
   }
 }
@@ -567,35 +656,77 @@ function initAds(ads) {
  */
 function showRewardedVideo(ads, done) {
   var finish = typeof done === 'function' ? done : noop;
+  var finished = false;
+  var end = function (watched, err) {
+    if (finished) return;
+    finished = true;
+    finish(!!watched, err);
+  };
   if (!canShowRewarded(ads)) {
-    finish(false, { errMsg: 'ads unavailable' });
+    end(false, { errMsg: 'ads unavailable' });
     return;
   }
   if (!isWx) {
-    finish(true);
+    end(true);
     return;
   }
   if (!rewardedAd) {
-    finish(false, rewardedError || { errMsg: 'ad not ready' });
+    end(false, rewardedError || { errMsg: 'ad not ready' });
     return;
   }
+  if (rewardedBusy) {
+    end(false, { errMsg: 'ad showing' });
+    return;
+  }
+  clearRewardedTimer();
+  rewardedBusy = true;
   rewardedClose = function (watched) {
-    finish(!!watched);
+    rewardedClose = null;
+    rewardedBusy = false;
+    rewardedReady = false;
+    end(!!watched);
+    preloadRewarded(400);
+  };
+  var loading = !rewardedReady;
+  if (loading && wx.showLoading) {
+    try { wx.showLoading({ title: '广告加载中', mask: true }); } catch (e) {}
+  }
+  var hideLoading = function () {
+    if (loading && wx.hideLoading) { try { wx.hideLoading(); } catch (e) {} }
   };
   var tryShow = function () {
-    return rewardedAd.show();
+    if (rewardedReady || typeof rewardedAd.load !== 'function') return rewardedAd.show();
+    var p = rewardedAd.load();
+    return (p && typeof p.then === 'function' ? p : Promise.resolve()).then(function () {
+      rewardedLoading = false;
+      rewardedReady = true;
+      rewardedError = null;
+      return rewardedAd.show();
+    });
   };
-  var start = typeof rewardedAd.load === 'function'
-    ? rewardedAd.load().then(tryShow)
-    : tryShow();
-  start.catch(function () {
-    var retry = typeof rewardedAd.load === 'function'
-      ? rewardedAd.load().then(tryShow)
-      : tryShow();
-    return retry;
-  }).catch(function (err) {
-    rewardedClose = null;
-    finish(false, err || rewardedError || { errMsg: 'ad show failed' });
+  var wait = function (ms) {
+    return new Promise(function (resolve) {
+      if (typeof setTimeout === 'function') setTimeout(resolve, ms);
+      else resolve();
+    });
+  };
+  tryShow().catch(function () {
+    // 首次失败多为缓存过期或广告未就绪：短暂等待后补拉一次再播
+    return wait(500).then(function () {
+      rewardedReady = false;
+      return tryShow();
+    });
+  }).then(function () {
+    hideLoading();
+  }, function (err) {
+    hideLoading();
+    if (rewardedClose) { rewardedClose = null; rewardedBusy = false; }
+    rewardedLoading = false;
+    rewardedReady = false;
+    rewardedError = err || rewardedError || { errMsg: 'ad show failed' };
+    rewardedRetryCount++;
+    end(false, rewardedError);
+    scheduleRewarded(Math.max(2500, rewardedRetryDelay()));
   });
 }
 
@@ -614,6 +745,8 @@ module.exports = {
   onShareAppMessage: onShareAppMessage,
   onShareTimeline: onShareTimeline,
   onHide: onHide,
+  onShow: onShow,
+  preloadRewarded: preloadRewarded,
   vibrateShort: vibrateShort,
   vibrateLong: vibrateLong,
   setUserScore: setUserScore,

@@ -818,4 +818,30 @@ test('看广告领贴纸：每日限 1 次、隔天重置、存档保留', funct
   assert.strictEqual(logic.normalizeRecord(r).stickerAdDate, logic.dayKey(d1), '存档规范化保留日期');
 });
 
+test('分享得降难度道具：不发贴纸、每日限次、隔天背包清空且次数重置', function () {
+  var r = logic.normalizeRecord({});
+  var d1 = new Date(2026, 11, 30, 9, 0).getTime();
+  var d2 = d1 + 86400000;
+  var st = logic.shareRewardStatus(r, config, d1);
+  assert.strictEqual(st.canClaim, true);
+  assert.strictEqual(st.reward, config.share.itemReward);
+  assert.strictEqual(st.left, config.share.dailyLimit);
+  var first = logic.claimShareReward(r, config, d1, 'time');
+  assert.strictEqual(first.item, 'time', '首次分享得指定降难度道具');
+  assert.strictEqual(r.items.time, 1, '道具进背包');
+  assert.strictEqual(r.stickers, 0, '分享不发贴纸（不解锁壁纸）');
+  assert.strictEqual(first.left, config.share.dailyLimit - 1);
+  for (var i = 1; i < config.share.dailyLimit; i++) {
+    assert.ok(logic.claimShareReward(r, config, d1), '当日第 ' + (i + 1) + ' 次分享仍可领');
+  }
+  assert.strictEqual(logic.shareRewardStatus(r, config, d1).canClaim, false, '达上限后不再发放');
+  assert.strictEqual(logic.claimShareReward(r, config, d1), null);
+  assert.strictEqual(logic.shareRewardStatus(r, config, d2).canClaim, true, '隔天重置');
+  var nextDay = logic.claimShareReward(r, config, d2, 'ease');
+  assert.strictEqual(nextDay.item, 'ease', '隔天可再领道具');
+  assert.strictEqual(r.items.time, 0, '隔天背包清空');
+  assert.strictEqual(r.items.ease, 1, '隔天新道具入包');
+  assert.strictEqual(logic.normalizeRecord(r).shareRewardCount, 1, '存档规范化保留分享次数');
+});
+
 console.log('\n' + pass + ' 项逻辑测试通过');
